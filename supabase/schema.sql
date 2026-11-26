@@ -401,6 +401,23 @@ CREATE TABLE IF NOT EXISTS public.github_webhook_events (
 CREATE INDEX IF NOT EXISTS idx_gh_webhooks_repo ON public.github_webhook_events(repo_full_name);
 CREATE INDEX IF NOT EXISTS idx_gh_webhooks_created ON public.github_webhook_events(created_at DESC);
 
+-- 21. AI Memories Table (Persistent user study & scheduling preferences)
+CREATE TABLE IF NOT EXISTS public.ai_memories (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    category TEXT DEFAULT 'preference',
+    content TEXT NOT NULL,
+    fact TEXT DEFAULT '',
+    source TEXT DEFAULT 'explicit',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
+);
+CREATE INDEX IF NOT EXISTS idx_ai_memories_user ON public.ai_memories(user_id);
+
+-- Lock down github_webhook_events so only server-side service role can read/write (never public anon)
+ALTER TABLE public.github_webhook_events ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow workspace sync" ON public.github_webhook_events;
+
 -- ==============================================================================
 -- ENABLE ROW LEVEL SECURITY (RLS) ON ALL TABLES
 -- Permits seamless synchronization with both public anon key and authenticated users
@@ -413,7 +430,8 @@ DECLARE
         'assignments', 'exams', 'flashcard_decks', 'flashcards', 
         'quizzes', 'calendar_events', 'grade_items', 'previous_term_courses',
         'chat_sessions', 'focus_sessions', 'inbox_items', 'workspaces',
-        'notification_preferences', 'email_notification_logs', 'shared_items'
+        'notification_preferences', 'email_notification_logs', 'shared_items',
+        'ai_memories'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tables LOOP

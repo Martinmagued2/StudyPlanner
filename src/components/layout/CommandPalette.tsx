@@ -41,9 +41,19 @@ export const CommandPalette: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping = Boolean(
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      );
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen(!isCommandPaletteOpen);
+      } else if (e.key === 'Escape' && isCommandPaletteOpen) {
+        setIsCommandPaletteOpen(false);
+      } else if (isTyping) {
+        return;
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         setGithubNavTarget({ tab: 'repos' });
@@ -52,17 +62,15 @@ export const CommandPalette: React.FC = () => {
         e.preventDefault();
         setGithubNavTarget({ tab: 'prs' });
         setActiveView('github');
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         openQuickCreate('task');
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         openQuickCreate('note');
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setIsAiDrawerOpen(true);
-      } else if (e.key === 'Escape' && isCommandPaletteOpen) {
-        setIsCommandPaletteOpen(false);
       }
     };
 

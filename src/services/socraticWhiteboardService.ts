@@ -1,4 +1,4 @@
-import { getGeminiApiKey, getPreferredGeminiModels, queryGemini } from './fileAiService';
+import { discoverActiveFlashModels, getGeminiApiKey, getPreferredGeminiModels, queryGemini } from './fileAiService';
 
 export type SocraticMode =
   | 'derive'
@@ -37,39 +37,51 @@ async function queryGeminiWithOptionalImage(
   const apiKey = getGeminiApiKey();
   if (!apiKey || apiKey.trim().length < 10) return null;
 
-  const models = getPreferredGeminiModels(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash']);
-  for (const model of models) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                { inlineData: { mimeType: 'image/png', data: sketchImageBase64 } }
-              ]
+  const tryModels = async (modelList: string[]): Promise<string | null> => {
+    for (const model of modelList) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: 'image/png', data: sketchImageBase64 } }
+                ]
+              }
+            ],
+            generationConfig: {
+              temperature: 0.25,
+              maxOutputTokens: 2048
             }
-          ],
-          generationConfig: {
-            temperature: 0.25,
-            maxOutputTokens: 2048
-          }
-        })
-      });
+          })
+        });
 
-      if (!res.ok) continue;
-      const data: any = await res.json().catch(() => ({}));
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (typeof text === 'string' && text.trim()) {
-        return text.trim();
+        if (!res.ok) continue;
+        const data: any = await res.json().catch(() => ({}));
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof text === 'string' && text.trim()) {
+          return text.trim();
+        }
+      } catch {
+        // Try next fallback model
       }
-    } catch {
-      // Try next fallback model
     }
+    return null;
+  };
+
+  const models = getPreferredGeminiModels(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
+  const direct = await tryModels(models);
+  if (direct) return direct;
+
+  const discovered = await discoverActiveFlashModels(apiKey.trim());
+  const remaining = discovered.filter(m => !models.includes(m));
+  if (remaining.length > 0) {
+    return tryModels(remaining);
   }
   return null;
 }

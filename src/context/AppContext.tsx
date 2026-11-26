@@ -94,7 +94,10 @@ import {
 import {
   fetchRepoCommits,
   getGitHubToken,
+  getPinnedGitHubRepos,
   fetchGitHubNotifications,
+  markGitHubNotificationRead,
+  fetchRepoMilestones,
   fetchWebhookEventsFeed,
   fetchAuthenticatedUser,
   searchGitHubPullRequests
@@ -106,6 +109,7 @@ import {
   getGeminiApiKey,
   getPreferredGeminiModels,
   getSelectedGeminiModel,
+  queryGemini,
   saveSelectedGeminiModel
 } from '../services/fileAiService';
 import {
@@ -254,7 +258,7 @@ interface AppContextType {
   addAssignment: (asg: Omit<Assignment, 'id' | 'steps'>) => Assignment;
   updateAssignment: (id: string, updates: Partial<Assignment>) => void;
   deleteAssignment: (id: string) => void;
-  breakdownAssignmentWithAi: (asgId: string) => void;
+  breakdownAssignmentWithAi: (asgId: string) => Promise<void>;
   toggleAssignmentStep: (asgId: string, stepId: string) => void;
 
   tasks: Task[];
@@ -304,7 +308,7 @@ interface AppContextType {
   flashcardDecks: FlashcardDeck[];
   reviewFlashcard: (cardId: string, grade: 1 | 2 | 3 | 4) => void;
   addFlashcard: (card: Omit<Flashcard, 'id' | 'easeFactor' | 'intervalDays' | 'repetitions' | 'lapses' | 'dueDate' | 'state'>) => void;
-  addFlashcardDeck: (name: string, courseId?: string, tag?: string) => void;
+  addFlashcardDeck: (name: string, courseId?: string, tag?: string) => string;
   createFlashcardsFromQuizErrors: (quizTitle: string, errors: { question: string; answer: string; courseId?: string }[]) => void;
 
   focusSessions: FocusSession[];
@@ -1129,11 +1133,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timestamp: new Date().toISOString()
       };
       setFocusSessions(prev => [newSession, ...prev]);
-
-      // If linked task, prompt or mark complete
-      if (focusState.linkedTaskId) {
-        toggleTaskComplete(focusState.linkedTaskId);
-      }
     }
     setFocusState(prev => ({ ...prev, isRunning: false, timeLeft: prev.initialDuration }));
     document.title = 'Nook — Academic Intelligence & Workspace';
@@ -1141,26 +1140,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Timer Tick & Tab Title countdown
   useEffect(() => {
-    let interval: any = null;
-    if (focusState.isRunning && focusState.timeLeft > 0) {
-      interval = setInterval(() => {
-        setFocusState(prev => {
-          if (prev.timeLeft <= 1) {
-            clearInterval(interval);
-            stopFocusTimer();
-            return { ...prev, isRunning: false, timeLeft: 0 };
-          }
-          const m = Math.floor((prev.timeLeft - 1) / 60);
-          const s = (prev.timeLeft - 1) % 60;
-          document.title = `(${m}:${s < 10 ? '0' : ''}${s}) Nook Focus`;
-          return { ...prev, timeLeft: prev.timeLeft - 1 };
-        });
-      }, 1000);
-    } else if (!focusState.isRunning) {
+    if (!focusState.isRunning) {
       document.title = 'Nook — Academic Intelligence & Workspace';
+      return;
     }
+    if (focusState.timeLeft <= 0) {
+      stopFocusTimer();
+      return;
+    }
+    const interval = setInterval(() => {
+      setFocusState(prev => {
+        if (!prev.isRunning || prev.timeLeft <= 1) {
+          return { ...prev, isRunning: false, timeLeft: 0 };
+        }
+        const next = prev.timeLeft - 1;
+        const m = Math.floor(next / 60);
+        const s = next % 60;
+        document.title = `(${m}:${s < 10 ? '0' : ''}${s}) Nook Focus`;
+        return { ...prev, timeLeft: next };
+      });
+    }, 1000);
     return () => clearInterval(interval);
-  }, [focusState.isRunning, focusState.timeLeft]);
+  }, [focusState.isRunning, focusState.timeLeft === 0]);
 
   // Auth & Account Isolation Helpers
   const hashPassword = async (password: string): Promise<string> => {
@@ -1835,29 +1836,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const breakdownAssignmentWithAi = (asgId: string) => {
+  const breakdownAssignmentWithAi = async (asgId: string) => {
     const asg = assignments.find(a => a.id === asgId);
     if (!asg) return;
 
-    const verbs = [
-      'Read and annotate specifications and rubric',
-      'Architect data structures and mathematical formulation',
-      'Implement core algorithm and recursive helper methods',
-      'Conduct boundary value tests and edge-case validation',
-      'Format output report and submit to portal'
-    ];
+    const course = courses.find(c => c.id === asg.courseId);
+    const todayMs = Date.now();
+    const dueMs = new Date(asg.dueDate).getTime();
+    const spanMs = !Number.isNaN(dueMs) && dueMs > todayMs ? dueMs - todayMs : 5 * 86400000;
 
-    const generatedSteps = verbs.map((verb, idx) => {
-      const stepId = `step_${asgId}_${idx + 1}`;
-      const taskId = `task_${asgId}_${idx + 1}`;
+    let stepTitles: string[] = [];
+    try {
+      const prompt = `Break this university assignment into 5 specific, actionable, sequential milestones.
+Assignment Title: "${asg.title}"
+Course: "${course ? `${course.code} — ${course.name}` : 'General Course'}"
+Due Date: ${asg.dueDate}
+Description / Rubric: "${(asg.description || 'No extra description provided').slice(0, 1200)}"
 
-      // Also generate real Task
+Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fences, no numbering).`;
+      const raw = await queryGemini(
+        prompt,
+        'You are an academic planning coach. Return only a raw JSON array of 5 concise strings tailored to the exact assignment topic.'
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw.replace(/```json|```/gi, '').trim());
+        if (Array.isArray(parsed)) {
+          stepTitles = parsed.map((s: any) => String(s).trim()).filter(Boolean).slice(0, 6);
+        }
+      }
+    } catch {
+      // Fall back to topic-aware milestones below
+    }
+
+    if (stepTitles.length === 0) {
+      stepTitles = [
+        `Review rubric, requirements, and scope for "${asg.title}"`,
+        `Research references and outline key deliverables for "${asg.title}"`,
+        `Complete first draft / core implementation of "${asg.title}"`,
+        `Verify, test, and refine against grading criteria`,
+        `Final proofread, formatting check, and submission`
+      ];
+    }
+
+    const generatedSteps = stepTitles.map((stepTitle, idx) => {
+      const stepId = generateUniqueId(`step_${asgId}`);
+      const taskId = generateUniqueId(`task_${asgId}`);
+      const fraction = (idx + 1) / stepTitles.length;
+      const milestoneDate = new Date(todayMs + spanMs * Math.min(0.95, fraction * 0.92))
+        .toISOString()
+        .slice(0, 10);
+
       const newTask: Task = {
         id: taskId,
-        title: `${verb} (${asg.title})`,
+        title: `${stepTitle} (${asg.title})`,
         courseId: asg.courseId,
         priority: asg.priority,
-        dueDate: asg.dueDate,
+        dueDate: idx === stepTitles.length - 1 ? asg.dueDate : milestoneDate,
         tags: ['ai-breakdown', 'step'],
         completed: false,
         subtasks: [],
@@ -1865,10 +1899,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         source: 'breakdown'
       };
       setTasks(prev => [newTask, ...prev]);
+      if (user) {
+        dbSaveTask(user.id, newTask).catch(() => {});
+      }
 
       return {
         id: stepId,
-        title: verb,
+        title: stepTitle,
         completed: false,
         linkedTaskId: taskId
       };
@@ -1883,7 +1920,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       {
         id: generateUniqueId('notif'),
         title: 'Assignment AI Breakdown Complete',
-        message: `Generated ${generatedSteps.length} actionable study tasks for "${asg.title}".`,
+        message: `Generated ${generatedSteps.length} staggered milestone tasks for "${asg.title}".`,
         type: 'assignment',
         timestamp: 'Just now',
         read: false
@@ -2357,9 +2394,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addFlashcardDeck = (name: string, courseId?: string, tag?: string) => {
+  const addFlashcardDeck = (name: string, courseId?: string, tag?: string): string => {
     const newDeck: FlashcardDeck = {
-      id: `deck_${Date.now()}`,
+      id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name,
       courseId,
       tag
@@ -2368,15 +2405,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (user && isSupabaseConfigured()) {
       dbSaveDeck(user.id, newDeck).catch(err => console.warn('DB deck save:', err));
     }
+    return newDeck.id;
   };
 
   const createFlashcardsFromQuizErrors = (quizTitle: string, errors: { question: string; answer: string; courseId?: string }[]) => {
     if (errors.length === 0) return;
-    const targetDeck = flashcardDecks.find(d => d.courseId === errors[0].courseId) || flashcardDecks[0];
+    const existingDeck = flashcardDecks.find(d => d.courseId === errors[0].courseId) || flashcardDecks[0];
+    const deckId = existingDeck ? existingDeck.id : addFlashcardDeck(`${quizTitle} Review Deck`, errors[0].courseId, 'quiz');
 
     errors.forEach((err, idx) => {
       addFlashcard({
-        deckId: targetDeck ? targetDeck.id : 'deck_cs302',
+        deckId,
         courseId: err.courseId,
         question: err.question,
         answer: err.answer,
@@ -3951,6 +3990,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const controller = new AbortController();
               const timeoutId = setTimeout(() => controller.abort(), 14000);
               try {
+                const priorHistory = (currentSession?.messages || [])
+                  .filter(m => m.id !== userMsg.id && Boolean(m.content?.trim()))
+                  .slice(-10)
+                  .map(m => ({
+                    role: m.sender === 'assistant' ? 'model' : 'user',
+                    parts: [{ text: m.content.slice(0, 3000) }]
+                  }));
+
                 const resp = await fetch(
                   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
                   {
@@ -3959,6 +4006,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     signal: controller.signal,
                     body: JSON.stringify({
                       contents: [
+                        ...priorHistory,
                         {
                           role: 'user',
                           parts: [{ text: academicPrompt }]
@@ -4611,8 +4659,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         searchGitHubPullRequests('is:pr is:open review-requested:@me', undefined, token).catch(() => [])
       ]);
 
-      const repoNames = githubRepos.map(r => `${r.owner}/${r.repo}`);
-      const webhookEvents = await fetchWebhookEventsFeed(repoNames, ghUser?.login).catch(() => []);
+      const pinned = getPinnedGitHubRepos();
+      const repoNames = Array.from(
+        new Set([...githubRepos.map(r => `${r.owner}/${r.repo}`), ...pinned])
+      );
+      const webhookEvents = await fetchWebhookEventsFeed(repoNames, ghUser?.login, token).catch(() => []);
 
       const incoming: AppNotification[] = [];
 
@@ -4691,6 +4742,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
+      // 4. Approaching milestones across connected & pinned repos (due within 7 days)
+      if (isAllowed('milestone_due') && repoNames.length > 0) {
+        const nowMs = Date.now();
+        const milestoneLists = await Promise.all(
+          repoNames.slice(0, 6).map(async fullName => {
+            const [owner, repo] = fullName.split('/');
+            if (!owner || !repo) return [];
+            const ms = await fetchRepoMilestones(owner, repo, token).catch(() => []);
+            return ms.map(m => ({ ...m, repoFullName: fullName }));
+          })
+        );
+        for (const m of milestoneLists.flat()) {
+          if (!m.dueOn) continue;
+          const daysLeft = Math.ceil((new Date(m.dueOn).getTime() - nowMs) / 86400000);
+          if (daysLeft >= -1 && daysLeft <= 7) {
+            incoming.push({
+              id: `gh_ms_${m.repoFullName}_${m.id}`,
+              title: `Milestone Due ${daysLeft <= 0 ? 'Today' : `in ${daysLeft}d`}: ${m.title}`,
+              message: `${m.repoFullName} — ${m.openIssues} open / ${m.closedIssues} closed issues.`,
+              type: 'github',
+              priority: daysLeft <= 2 ? 'urgent' : 'high',
+              githubCategory: 'milestone_due',
+              repoFullName: m.repoFullName,
+              externalUrl: m.htmlUrl,
+              timestamp: new Date(m.dueOn).toLocaleDateString(),
+              createdAt: m.dueOn,
+              read: false,
+              link: 'github'
+            });
+          }
+        }
+      }
+
       let addedCount = 0;
       setNotifications(prev => {
         const existingIds = new Set(prev.map(p => p.id));
@@ -4720,6 +4804,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Notifications & Reminders
   const markNotificationRead = (id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+    if (id.startsWith('gh_notif_')) {
+      const threadId = id.replace(/^gh_notif_/, '');
+      if (threadId && getGitHubToken()) {
+        markGitHubNotificationRead(threadId).catch(() => {});
+      }
+    }
   };
 
   const markAllNotificationsRead = () => {

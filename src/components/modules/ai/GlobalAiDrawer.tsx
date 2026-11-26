@@ -78,6 +78,9 @@ export const GlobalAiDrawer: React.FC = () => {
   const handleSaveApiKey = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     localStorage.setItem('nook_gemini_api_key', geminiApiKey.trim());
+    if (geminiApiKey.trim()) {
+      refreshAvailableGeminiModels();
+    }
     setApiKeySavedStatus(geminiApiKey.trim() ? 'Google Gemini API key connected successfully!' : 'Key cleared. Using local assistant.');
     setTimeout(() => setApiKeySavedStatus(''), 3500);
   };
@@ -87,8 +90,13 @@ export const GlobalAiDrawer: React.FC = () => {
     setIsTestingKey(true);
     setApiKeySavedStatus('Verifying with Google Gemini...');
 
+    // Save temporarily so refreshAvailableGeminiModels reads the newly pasted key
+    const trimmedKey = geminiApiKey.trim();
+    const prevKey = localStorage.getItem('nook_gemini_api_key') || '';
+    localStorage.setItem('nook_gemini_api_key', trimmedKey);
+
     // Prioritize user-selected model, then fallback Flash models + live key discovery
-    const discovered = await discoverActiveFlashModels(geminiApiKey);
+    const discovered = await discoverActiveFlashModels(trimmedKey);
     await refreshAvailableGeminiModels();
     const candidateModels = getPreferredGeminiModels([...GEMINI_FLASH_MODELS, ...discovered]);
 
@@ -98,7 +106,7 @@ export const GlobalAiDrawer: React.FC = () => {
     for (const model of candidateModels) {
       try {
         const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey.trim()}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${trimmedKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -109,7 +117,6 @@ export const GlobalAiDrawer: React.FC = () => {
         );
         const data = await resp.json();
         if (data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-          localStorage.setItem('nook_gemini_api_key', geminiApiKey.trim());
           setApiKeySavedStatus(`✓ Connected! Google Gemini (${model}) is active.`);
           verified = true;
           break;
@@ -122,6 +129,8 @@ export const GlobalAiDrawer: React.FC = () => {
     }
 
     if (!verified) {
+      if (prevKey) localStorage.setItem('nook_gemini_api_key', prevKey);
+      else localStorage.removeItem('nook_gemini_api_key');
       setApiKeySavedStatus('⚠ Key error: ' + (lastError || 'Experiencing high demand, please retry.'));
     }
 
@@ -454,7 +463,7 @@ export const GlobalAiDrawer: React.FC = () => {
                 <div className="rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/60 flex items-center gap-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
                   <span>
-                    Thinking with {selectedGeminiModel === 'auto' ? 'Gemini (Auto • 3.8 Flash)' : selectedGeminiModel}...
+                    Thinking with {selectedGeminiModel === 'auto' ? 'Gemini (Auto • 2.5 Flash)' : selectedGeminiModel}...
                   </span>
                 </div>
               </div>

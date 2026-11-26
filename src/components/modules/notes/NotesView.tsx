@@ -635,10 +635,7 @@ export const NotesView: React.FC = () => {
     try {
       const targetCourseId = selectedNote.courseId || courses[0]?.id;
       let targetDeck = flashcardDecks.find(d => d.courseId === targetCourseId) || flashcardDecks[0];
-      if (!targetDeck) {
-        addFlashcardDeck(`${selectedNote.title} Deck`, targetCourseId, 'notes');
-      }
-      const deckId = targetDeck?.id || 'deck_cs302';
+      const deckId = targetDeck?.id || addFlashcardDeck(`${selectedNote.title} Deck`, targetCourseId, 'notes');
 
       const aiJson = await queryGemini(
         `Extract 6 high-yield study flashcards from these notes. Return ONLY valid JSON array of {"question": string, "answer": string} without markdown fences:\n\n${rawText.slice(0, 9000)}`,

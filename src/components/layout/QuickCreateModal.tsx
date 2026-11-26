@@ -19,6 +19,12 @@ export const QuickCreateModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'task' | 'note' | 'assignment' | 'exam' | 'event'>(quickCreateType);
 
+  React.useEffect(() => {
+    if (isQuickCreateOpen) {
+      setActiveTab(quickCreateType);
+    }
+  }, [isQuickCreateOpen, quickCreateType]);
+
   // Form states
   const [title, setTitle] = useState('');
   const [courseId, setCourseId] = useState<string>(courses[0]?.id || '');
@@ -83,7 +89,7 @@ export const QuickCreateModal: React.FC = () => {
       const calcDuration = !isNaN(sh) && !isNaN(eh) ? Math.max(30, (eh * 60 + (em || 0)) - (sh * 60 + (sm || 0))) : 120;
       addExam({
         name: title,
-        courseId: courseId || courses[0]?.id || 'course_cs302',
+        courseId: courseId || courses[0]?.id || '',
         date: dueDate ? dueDate.slice(0, 10) : new Date(Date.now() + 14 * 86400 * 1000).toISOString().slice(0, 10),
         startTime: examStartTime || '09:00',
         endTime: examEndTime || '11:00',
@@ -98,12 +104,19 @@ export const QuickCreateModal: React.FC = () => {
       });
       setActiveView('exams');
     } else if (activeTab === 'event') {
+      const startMs = dueDate ? new Date(dueDate).getTime() : Date.now();
+      const safeStartMs = Number.isNaN(startMs) ? Date.now() : startMs;
+      const toLocalInput = (ms: number) => {
+        const d = new Date(ms);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
       addEvent({
         title,
         description,
         location,
-        start: dueDate || new Date().toISOString().slice(0, 16),
-        end: dueDate || new Date(Date.now() + 3600 * 1000).toISOString().slice(0, 16),
+        start: dueDate || toLocalInput(safeStartMs),
+        end: toLocalInput(safeStartMs + 60 * 60 * 1000),
         allDay: false,
         type: eventType,
         courseId: courseId || undefined,

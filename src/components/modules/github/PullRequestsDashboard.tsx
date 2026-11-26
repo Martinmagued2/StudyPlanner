@@ -167,7 +167,7 @@ export const PullRequestsDashboard: React.FC<PullRequestsDashboardProps> = ({
       }
 
       // 2. Live PRs from top active/connected repositories (includes branch names + requested_reviewers)
-      const repoSlice = repos.slice(0, 12);
+      const repoSlice = repos.slice(0, 20);
       const repoPrBatches = await Promise.all(
         repoSlice.map(r =>
           fetchRepoPullRequests(r.owner, r.name, 'all', currentUser?.login).catch(() => [])
@@ -188,6 +188,26 @@ export const PullRequestsDashboard: React.FC<PullRequestsDashboardProps> = ({
       const list = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       );
+
+      // 3. Hydrate myReviewState for recent PRs so Approved / Changes Requested / Awaiting filters work immediately
+      if (currentUser && list.length > 0) {
+        const toHydrate = list.slice(0, 18);
+        const reviewStates = await Promise.all(
+          toHydrate.map(async pr => {
+            const revs = await fetchPullRequestReviews(pr.owner, pr.repo, pr.number).catch(() => []);
+            const mine = [...revs]
+              .reverse()
+              .find(r => r.userLogin.toLowerCase() === currentUser.login.toLowerCase() && r.state !== 'PENDING');
+            return { key: `${pr.repoFullName}#${pr.number}`, state: mine?.state || null };
+          })
+        );
+        const stateMap = new Map(reviewStates.map(x => [x.key, x.state]));
+        list.forEach(pr => {
+          const st = stateMap.get(`${pr.repoFullName}#${pr.number}`);
+          if (st) pr.myReviewState = st;
+        });
+      }
+
       setPrs(list);
     } catch (err: any) {
       setListError(err?.message || 'Failed loading pull requests from GitHub.');

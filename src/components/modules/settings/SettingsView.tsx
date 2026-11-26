@@ -50,7 +50,9 @@ export const SettingsView: React.FC = () => {
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
-  const [timezone, setTimezone] = useState('Europe/London (BST / GMT+01:00)');
+  const [timezone, setTimezone] = useState(
+    () => localStorage.getItem('nook_user_timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/London'
+  );
 
   // Pruning and switching states
   const [isPruning, setIsPruning] = useState(false);
@@ -73,6 +75,21 @@ export const SettingsView: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    try {
+      localStorage.setItem('nook_user_timezone', timezone);
+      if (user) {
+        const updatedUser = { ...user, name: name.trim() || user.name, email: email.trim() || user.email };
+        localStorage.setItem('nook_current_user', JSON.stringify(updatedUser));
+        const rawAccounts = localStorage.getItem('nook_registered_accounts');
+        if (rawAccounts) {
+          const parsed = JSON.parse(rawAccounts);
+          if (Array.isArray(parsed)) {
+            const next = parsed.map((a: any) => (a.id === user.id ? { ...a, name: updatedUser.name, email: updatedUser.email } : a));
+            localStorage.setItem('nook_registered_accounts', JSON.stringify(next));
+          }
+        }
+      }
+    } catch { }
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2000);
   };

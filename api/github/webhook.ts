@@ -1,13 +1,33 @@
 import crypto from 'node:crypto';
 import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
 
+export const config = {
+  api: {
+    bodyParser: false
+  }
+};
+
+async function readRawBody(req: any): Promise<string> {
+  if (typeof req.body === 'string') return req.body;
+  if (Buffer.isBuffer(req.body)) return req.body.toString('utf8');
+  if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+    return JSON.stringify(req.body);
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 /**
  * GitHub Webhook Receiver & Live Event Feed Endpoint
- * - POST /api/github/webhook: Verifies X-Hub-Signature-256 (when GITHUB_WEBHOOK_SECRET is configured)
+ * - POST /api/github/webhook: Verifies X-Hub-Signature-256 against raw request bytes
  *   and normalizes pull_request, pull_request_review, pull_request_review_comment,
- *   issue_comment, issues, push, and milestone events into real-time notifications.
+ *   issue_comment, issues, push, and milestone events into notifications.
  * - GET /api/github/webhook?repos=owner/repo1,owner/repo2&login=myuser:
- *   Returns recent webhook events matching the user's connected repositories or @login.
+ *   Requires a valid GitHub Bearer token (Authorization header) and returns recent
+ *   webhook events scoped to the authenticated user's repositories / @login.
  */
 function verifySignature(rawPayload: string, signatureHeader: string | undefined, secret: string): boolean {
   if (!secret) return true;
@@ -27,11 +47,32 @@ function extractMentions(text: string): string[] {
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'GET') {
+    const authHeader = String(req.headers?.authorization || '');
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!token) {
+      return res.status(401).json({ ok: false, error: 'Authentication required', events: [] });
+    }
+
+    // Verify caller's GitHub identity so private repo webhook events cannot be scraped publicly
+    let verifiedLogin = '';
+    try {
+      const userResp = await fetch('https://api.github.com/user', {
+        headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}` }
+      });
+      if (!userResp.ok) {
+        return res.status(401).json({ ok: false, error: 'Invalid GitHub token', events: [] });
+      }
+      const userJson: any = await userResp.json().catch(() => null);
+      verifiedLogin = String(userJson?.login || '').toLowerCase();
+    } catch {
+      return res.status(401).json({ ok: false, error: 'Unable to verify GitHub identity', events: [] });
+    }
+
     const reposParam = String(req.query?.repos || '')
       .split(',')
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
-    const loginParam = String(req.query?.login || '').trim().toLowerCase();
+    const loginParam = verifiedLogin || String(req.query?.login || '').trim().toLowerCase();
 
     try {
       const rows = await sbSelect<any>('github_webhook_events', 'select=*&order=created_at.desc&limit=50');
@@ -54,7 +95,7 @@ export default async function handler(req: any, res: any) {
   }
 
   const secret = (process.env.GITHUB_WEBHOOK_SECRET || '').trim();
-  const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+  const rawBody = await readRawBody(req);
   const signature = req.headers?.['x-hub-signature-256'] as string | undefined;
 
   if (secret && !verifySignature(rawBody, signature, secret)) {
@@ -63,7 +104,7 @@ export default async function handler(req: any, res: any) {
 
   let payload: any = {};
   try {
-    payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    payload = rawBody ? JSON.parse(rawBody) : {};
   } catch {
     return res.status(400).json({ ok: false, error: 'Invalid JSON payload' });
   }
@@ -223,7 +264,10 @@ export default async function handler(req: any, res: any) {
     }
   };
 
-  await sbInsert('github_webhook_events', record).catch(() => false);
+  const inserted = await sbInsert('github_webhook_events', record).catch(() => false);
+  if (!inserted) {
+    return res.status(502).json({ ok: false, recorded: false, id: deliveryId, error: 'Failed to persist webhook event' });
+  }
 
   return res.status(200).json({ ok: true, recorded: true, id: deliveryId, category });
 }

@@ -303,11 +303,14 @@ export function generateAdaptiveWeeklyBlocks(params: {
 }
 
 export function findMissedStudyEvents(events: CalendarEvent[]): CalendarEvent[] {
-  const nowIso = new Date().toISOString().slice(0, 16);
-  const todayKey = toLocalDateKey(new Date());
+  const now = new Date();
+  const todayKey = toLocalDateKey(now);
+  const nowLocalKey = `${todayKey}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const sevenDaysAgoKey = toLocalDateKey(new Date(Date.now() - 7 * 86400000));
   return events.filter(evt => {
     if (!evt.title.startsWith('Study:')) return false;
     const endKey = (evt.end || evt.start || '').slice(0, 16);
-    return endKey && endKey < nowIso && evt.start.slice(0, 10) >= toLocalDateKey(new Date(Date.now() - 7 * 86400000)) && evt.start.slice(0, 10) <= todayKey;
+    const startDay = evt.start.slice(0, 10);
+    return Boolean(endKey && endKey < nowLocalKey && startDay >= sevenDaysAgoKey && startDay <= todayKey);
   });
 }

@@ -1,4 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import Prism from 'prismjs';
+import 'prismjs/components/prism-typescript';
+import 'prismjs/components/prism-javascript';
+import 'prismjs/components/prism-jsx';
+import 'prismjs/components/prism-tsx';
+import 'prismjs/components/prism-python';
+import 'prismjs/components/prism-json';
+import 'prismjs/components/prism-css';
+import 'prismjs/components/prism-bash';
+import 'prismjs/components/prism-sql';
 import {
   Activity,
   AlertCircle,
@@ -603,9 +613,32 @@ export const ProjectDevDashboard: React.FC<ProjectDevDashboardProps> = ({
                 {activeFilePath.toLowerCase().endsWith('.md') ? (
                   <MarkdownRenderer content={activeFileContent} />
                 ) : (
-                  <pre className="p-3 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11.5px] leading-relaxed overflow-x-auto">
-                    <code>{activeFileContent}</code>
-                  </pre>
+                  <div className="rounded-xl bg-slate-950 text-slate-100 font-mono text-[11.5px] leading-relaxed overflow-x-auto p-3">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {activeFileContent.split('\n').map((codeLine, lineIdx) => {
+                          const ext = activeFilePath.split('.').pop()?.toLowerCase() || '';
+                          const langMap: Record<string, string> = {
+                            ts: 'typescript', tsx: 'tsx', js: 'javascript', jsx: 'jsx',
+                            py: 'python', json: 'json', css: 'css', sh: 'bash', sql: 'sql'
+                          };
+                          const grammar = Prism.languages[langMap[ext] || ''] || Prism.languages.javascript;
+                          const html = grammar ? Prism.highlight(codeLine || ' ', grammar, langMap[ext] || 'javascript') : codeLine;
+                          return (
+                            <tr key={lineIdx} className="hover:bg-slate-900/70">
+                              <td className="w-10 pr-3 text-right select-none text-slate-500 align-top">
+                                {lineIdx + 1}
+                              </td>
+                              <td
+                                className="whitespace-pre"
+                                dangerouslySetInnerHTML={{ __html: html }}
+                              />
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             )}

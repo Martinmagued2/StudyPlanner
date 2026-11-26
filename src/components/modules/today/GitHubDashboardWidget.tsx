@@ -286,8 +286,14 @@ export const GitHubDashboardWidget: React.FC = () => {
                     onClick={() => {
                       markNotificationRead(n.id);
                       if (n.type === 'github') {
-                        setGithubNavTarget({ tab: 'prs', repoFullName: n.repoFullName, prNumber: n.prNumber });
+                        setGithubNavTarget({
+                          tab: n.prNumber ? 'prs' : n.repoFullName ? 'project' : 'prs',
+                          repoFullName: n.repoFullName,
+                          prNumber: n.prNumber
+                        });
                         setActiveView('github');
+                      } else if (n.link) {
+                        setActiveView(n.link as any);
                       }
                     }}
                     className="text-[11px] text-slate-700 dark:text-slate-300 truncate cursor-pointer hover:text-blue-600"

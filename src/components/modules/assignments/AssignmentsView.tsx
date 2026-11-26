@@ -32,7 +32,9 @@ export const AssignmentsView: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
   const [selectedCourseFilter, setSelectedCourseFilter] = useState<string>('all');
-  const [selectedAssignment, setSelectedAssignment] = useState<Assignment | null>(null);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string | null>(null);
+  const selectedAssignment = assignments.find(a => a.id === selectedAssignmentId) || null;
+  const setSelectedAssignment = (asg: Assignment | null) => setSelectedAssignmentId(asg ? asg.id : null);
 
   const filteredAssignments = assignments.filter(a => {
     if (selectedCourseFilter !== 'all' && a.courseId !== selectedCourseFilter) return false;
@@ -315,7 +317,6 @@ export const AssignmentsView: React.FC = () => {
                   key={st}
                   onClick={() => {
                     updateAssignment(selectedAssignment.id, { status: st });
-                    setSelectedAssignment(prev => prev ? { ...prev, status: st } : null);
                   }}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
                     selectedAssignment.status === st

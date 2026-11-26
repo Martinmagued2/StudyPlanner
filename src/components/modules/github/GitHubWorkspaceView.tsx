@@ -100,14 +100,19 @@ export const GitHubWorkspaceView: React.FC = () => {
         prNumber: githubNavTarget.prNumber
       });
       setActiveTab('prs');
-    } else if (githubNavTarget.repoFullName && repos.length > 0) {
+      setGithubNavTarget(null);
+    } else if (githubNavTarget.repoFullName) {
+      // Wait for repos to finish loading before resolving non-PR repository deep links
+      if (repos.length === 0) return;
       const match = repos.find(r => r.fullName.toLowerCase() === githubNavTarget.repoFullName?.toLowerCase());
       if (match) {
         setSelectedRepo(match);
         setActiveTab('project');
       }
+      setGithubNavTarget(null);
+    } else {
+      setGithubNavTarget(null);
     }
-    setGithubNavTarget(null);
   }, [githubNavTarget, repos]);
 
   const refreshOAuthStatus = async () => {
@@ -143,6 +148,12 @@ export const GitHubWorkspaceView: React.FC = () => {
       if (code && state.startsWith('nook_gh_')) {
         const cleanUrl = `${window.location.origin}${window.location.pathname}`;
         window.history.replaceState({}, '', cleanUrl);
+        const expectedState = sessionStorage.getItem('nook_gh_oauth_state');
+        sessionStorage.removeItem('nook_gh_oauth_state');
+        if (expectedState && expectedState !== state) {
+          setError('GitHub OAuth state mismatch (CSRF protection). Please try signing in again.');
+          return;
+        }
         setLoading(true);
         exchangeGitHubOAuthCode(code, cleanUrl)
           .then(res => {
@@ -220,7 +231,10 @@ export const GitHubWorkspaceView: React.FC = () => {
 
   const handleStartOAuth = () => {
     const redirectUri = `${window.location.origin}${window.location.pathname}`;
-    const state = `nook_gh_${Date.now()}`;
+    const state = `nook_gh_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    try {
+      sessionStorage.setItem('nook_gh_oauth_state', state);
+    } catch { }
     window.location.href = `/api/github/oauth?action=authorize&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
   };
 

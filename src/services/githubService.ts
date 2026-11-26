@@ -1705,12 +1705,16 @@ export async function markGitHubNotificationRead(threadId: string, token?: strin
   } catch { }
 }
 
-export async function fetchWebhookEventsFeed(repos: string[], login?: string): Promise<any[]> {
+export async function fetchWebhookEventsFeed(repos: string[], login?: string, token?: string): Promise<any[]> {
   try {
+    const activeToken = (token ?? getGitHubToken()).trim();
+    if (!activeToken) return [];
     const params = new URLSearchParams();
-    if (repos.length > 0) params.set('repos', repos.slice(0, 25).join(','));
+    if (repos.length > 0) params.set('repos', repos.slice(0, 30).join(','));
     if (login) params.set('login', login);
-    const resp = await fetch(`/api/github/webhook?${params.toString()}`);
+    const resp = await fetch(`/api/github/webhook?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${activeToken}` }
+    });
     const ct = resp.headers.get('content-type') || '';
     if (!resp.ok || !ct.includes('application/json')) return [];
     const data = await resp.json();

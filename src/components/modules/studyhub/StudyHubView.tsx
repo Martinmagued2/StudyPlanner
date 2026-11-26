@@ -118,10 +118,17 @@ export const StudyHubView: React.FC = () => {
   const [customMinutes, setCustomMinutes] = useState(25);
   const [selectedTaskId, setSelectedTaskId] = useState<string>('');
 
-  // Keyboard shortcuts 1-4 & Space to flip
+  // Keyboard shortcuts 1-4 & Space to flip (ignored while typing in form fields)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (activeTab !== 'flashcards' || !activeCard) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      ) {
+        return;
+      }
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -158,15 +165,34 @@ export const StudyHubView: React.FC = () => {
     ? ((focusState.initialDuration - focusState.timeLeft) / focusState.initialDuration) * 100
     : 0;
 
-  // Study Insights calculations
-  const totalFocusMinutes = focusSessions.reduce((acc, s) => acc + s.actualMinutes, 0);
-  const streakDays = 5;
-  const retentionRate = 88;
+  // Real Study Insights computed from actual focusSessions & flashcards
+  const totalFocusMinutes = focusSessions.reduce((acc, s) => acc + (Number(s.actualMinutes) || 0), 0);
+  const focusByDay = new Map<string, number>();
+  focusSessions.forEach(s => {
+    const key = (s.timestamp || '').slice(0, 10);
+    if (key) focusByDay.set(key, (focusByDay.get(key) || 0) + (Number(s.actualMinutes) || 0));
+  });
+
+  let streakDays = 0;
+  for (let offset = 0; offset < 365; offset++) {
+    const d = new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10);
+    if ((focusByDay.get(d) || 0) > 0) {
+      streakDays++;
+    } else if (offset > 0) {
+      break;
+    }
+  }
+
+  const reviewedCards = flashcards.filter(c => (c.repetitions || 0) > 0 || (c.intervalDays || 0) > 1);
+  const retainedCards = reviewedCards.filter(c => (c.easeFactor || 2.5) >= 2.0 && (c.intervalDays || 0) >= 1);
+  const retentionRate =
+    reviewedCards.length > 0 ? Math.round((retainedCards.length / reviewedCards.length) * 100) : 0;
 
   const past14Days = Array.from({ length: 14 }).map((_, i) => {
     const d = new Date(Date.now() - (13 - i) * 86400 * 1000);
+    const dayKey = d.toISOString().slice(0, 10);
     const dayLabel = d.toLocaleDateString([], { weekday: 'narrow' });
-    const minutes = [45, 50, 25, 60, 40, 75, 90, 50, 45, 60, 70, 80, 50, 65][i];
+    const minutes = focusByDay.get(dayKey) || 0;
     return { dayLabel, minutes };
   });
 
@@ -745,10 +771,9 @@ export const StudyHubView: React.FC = () => {
                     onClick={() => {
                       const targetDeck =
                         flashcardDecks.find(d => d.courseId === feynmanCourseId) || flashcardDecks[0];
-                      if (!targetDeck) {
+                      const deckId =
+                        targetDeck?.id ||
                         addFlashcardDeck(`Feynman: ${feynmanTopic}`, feynmanCourseId || undefined, 'feynman');
-                      }
-                      const deckId = targetDeck?.id || 'deck_cs302';
                       feynmanResult.suggestedFlashcards.forEach(c => {
                         addFlashcard({
                           deckId,

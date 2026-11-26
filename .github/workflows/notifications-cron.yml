@@ -1,0 +1,30 @@
+name: Scheduled Study Notifications (GitHub Actions Alternative to Vercel Cron)
+
+on:
+  schedule:
+    # Runs every 30 minutes (UTC) to trigger daily digests, deadline alerts & anti-procrastination nudges
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-notifications:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger StudyPlanner Notification Runner
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Skipping: set APP_URL (e.g. https://your-app.vercel.app) and CRON_SECRET in GitHub Repository Secrets."
+            exit 0
+          fi
+          BASE_URL="${APP_URL%/}"
+          HTTP_CODE=$(curl -sS -o /tmp/cron_resp.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${BASE_URL}/api/cron/notifications")
+          echo "HTTP Status: ${HTTP_CODE}"
+          cat /tmp/cron_resp.json
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            exit 1
+          fi

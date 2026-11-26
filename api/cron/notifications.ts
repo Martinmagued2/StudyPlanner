@@ -1,12 +1,12 @@
-import { sbInsert, sbSelect } from '../_lib/supabaseAdmin';
-import { sendViaGmailSmtp } from '../_lib/gmailMailer';
+import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
+import { sendViaGmailSmtp } from '../_lib/gmailMailer.js';
 import {
   renderDailyDigestEmail,
   renderDeadlineReminderEmail,
   renderProcrastinationEmail,
   DigestClassItem,
   DigestDeadlineItem
-} from '../_lib/emailRenderer';
+} from '../_lib/emailRenderer.js';
 
 interface PrefRow {
   user_id: string;
@@ -123,13 +123,17 @@ function resolveAcademicStateForDate(academicConfig: any, dateKey: string): { mo
 }
 
 export default async function handler(req: any, res: any) {
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret) {
-    const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
-    const querySecret = req.query?.secret || '';
-    if (authHeader !== `Bearer ${cronSecret}` && querySecret !== cronSecret) {
-      return res.status(401).json({ ok: false, error: 'Unauthorized notification runner invocation' });
-    }
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  if (!cronSecret) {
+    return res.status(503).json({
+      ok: false,
+      error: 'CRON_SECRET is not configured on the server. Set CRON_SECRET in Vercel & GitHub Actions Secrets.'
+    });
+  }
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const querySecret = req.query?.secret || '';
+  if (authHeader !== `Bearer ${cronSecret}` && querySecret !== cronSecret) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized notification runner invocation' });
   }
 
   const appUrl =
@@ -199,7 +203,7 @@ export default async function handler(req: any, res: any) {
       const upcomingDeadlines: Array<DigestDeadlineItem & { entityId: string }> = [];
       if (pref.enable_assignments !== false) {
         assignments
-          .filter(a => a.status !== 'submitted' && a.due_date)
+          .filter(a => a.status !== 'completed' && a.status !== 'submitted' && a.due_date)
           .forEach(a => {
             const dk = String(a.due_date).slice(0, 10);
             const diff = diffCalendarDays(dk, local.dateKey);

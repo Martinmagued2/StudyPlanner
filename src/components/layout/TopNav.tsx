@@ -190,20 +190,30 @@ export const TopNav: React.FC = () => {
           />
         </button>
 
-        {/* Active Focus Timer Pill */}
-        {focusState.isRunning && (
+        {/* Active or Paused Focus Timer Pill */}
+        {(focusState.isRunning || (focusState.timeLeft > 0 && focusState.timeLeft < focusState.initialDuration)) && (
           <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-            <Timer className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
+            <Timer className={`w-3.5 h-3.5 ${focusState.isRunning ? 'text-emerald-600 animate-pulse' : 'text-amber-500'}`} />
             <span className="font-mono font-medium text-slate-800 dark:text-slate-200 text-[11px]">
               {formatTime(focusState.timeLeft)}
             </span>
-            <button
-              onClick={pauseFocusTimer}
-              className="p-0.5 hover:text-slate-900 dark:hover:text-white"
-              title="Pause timer"
-            >
-              <Pause className="w-3 h-3" />
-            </button>
+            {focusState.isRunning ? (
+              <button
+                onClick={pauseFocusTimer}
+                className="p-0.5 hover:text-slate-900 dark:hover:text-white"
+                title="Pause timer"
+              >
+                <Pause className="w-3 h-3" />
+              </button>
+            ) : (
+              <button
+                onClick={resumeFocusTimer}
+                className="p-0.5 text-emerald-600 hover:text-emerald-700 font-bold text-[10px] px-1"
+                title="Resume timer"
+              >
+                ▶
+              </button>
+            )}
             <button
               onClick={stopFocusTimer}
               className="p-0.5 text-slate-400 hover:text-rose-600"

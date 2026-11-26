@@ -67,16 +67,20 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
 
   // Helper to render inline elements (bold, italic, code, math, links)
   const renderInline = (text: string): React.ReactNode[] => {
+    // Normalize standard LaTeX delimiters \(...\) and \[...\] to $...$ and $$...$$
+    const normalizedText = text
+      .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => `$$${inner}$$`)
+      .replace(/\\\((.+?)\\\)/g, (_, inner) => `$${inner}$`);
     const tokenRegex =
-      /(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*]+\*|_[^_]+_)|(\[[^\]]+\]\([^)]+\))|(\$\$[^\$]+\$\$)|(\$[^\$\n]+?\$)/g;
+      /(`[^`]+`)|(\*\*[\s\S]+?\*\*|__[\s\S]+?__)|(\*[^*\n]+\*|_[^_\n]+_)|(\[[^\]]+\]\([^)]+\))|(\$\$[^\$]+\$\$)|(\$[^\$\n]+?\$)/g;
     const elements: React.ReactNode[] = [];
     let lastIndex = 0;
     let match: RegExpExecArray | null;
     let keyIdx = 0;
 
-    while ((match = tokenRegex.exec(text)) !== null) {
+    while ((match = tokenRegex.exec(normalizedText)) !== null) {
       if (match.index > lastIndex) {
-        elements.push(text.slice(lastIndex, match.index));
+        elements.push(normalizedText.slice(lastIndex, match.index));
       }
 
       const matchStr = match[0];
@@ -94,10 +98,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
         (matchStr.startsWith('**') && matchStr.endsWith('**')) ||
         (matchStr.startsWith('__') && matchStr.endsWith('__'))
       ) {
-        // Bold
+        // Bold (recursively render inline math/code/italic inside bold spans)
+        const inner = matchStr.slice(2, -2);
         elements.push(
           <strong key={`bold_${keyIdx++}`} className="font-bold text-slate-900 dark:text-slate-100">
-            {matchStr.slice(2, -2)}
+            {inner === normalizedText ? inner : renderInline(inner)}
           </strong>
         );
       } else if (
@@ -105,9 +110,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
         (matchStr.startsWith('_') && matchStr.endsWith('_'))
       ) {
         // Italic
+        const inner = matchStr.slice(1, -1);
         elements.push(
           <em key={`italic_${keyIdx++}`} className="italic text-slate-800 dark:text-slate-200">
-            {matchStr.slice(1, -1)}
+            {inner === normalizedText ? inner : renderInline(inner)}
           </em>
         );
       } else if (matchStr.startsWith('[') && matchStr.includes('](') && matchStr.endsWith(')')) {
@@ -137,8 +143,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
       lastIndex = tokenRegex.lastIndex;
     }
 
-    if (lastIndex < text.length) {
-      elements.push(text.slice(lastIndex));
+    if (lastIndex < normalizedText.length) {
+      elements.push(normalizedText.slice(lastIndex));
     }
 
     return elements;
@@ -146,8 +152,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
 
   // Split lines into rich academic blocks
   const renderBlocks = () => {
-    // Normalize newlines
-    const rawLines = content.replace(/\r\n/g, '\n').split('\n');
+    // Normalize newlines and display LaTeX \[ ... \] delimiters to $$ ... $$
+    const rawLines = content
+      .replace(/\r\n/g, '\n')
+      .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `\n$$\n${inner.trim()}\n$$\n`)
+      .split('\n');
     const blocks: React.ReactNode[] = [];
     let i = 0;
     let blockKey = 0;

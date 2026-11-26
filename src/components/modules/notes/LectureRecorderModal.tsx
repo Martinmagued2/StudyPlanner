@@ -48,10 +48,28 @@ export const LectureRecorderModal: React.FC<LectureRecorderModalProps> = ({
   const [addedIdx, setAddedIdx] = useState<Set<number>>(new Set());
 
   const recognitionRef = useRef<any>(null);
+  const shouldKeepRecordingRef = useRef<boolean>(false);
+
+  const stopSpeechRecognition = () => {
+    shouldKeepRecordingRef.current = false;
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore cleanup errors
+    }
+    recognitionRef.current = null;
+    setIsRecording(false);
+    setInterimText('');
+  };
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      // Ensure microphone is always released when modal closes
+      stopSpeechRecognition();
+      return;
+    }
     if (defaultCourseId) setCourseId(defaultCourseId);
+    setSpeechError(null);
   }, [isOpen, defaultCourseId]);
 
   useEffect(() => {
@@ -62,11 +80,7 @@ export const LectureRecorderModal: React.FC<LectureRecorderModalProps> = ({
 
   useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignore cleanup errors
-      }
+      stopSpeechRecognition();
     };
   }, []);
 
@@ -80,13 +94,7 @@ export const LectureRecorderModal: React.FC<LectureRecorderModalProps> = ({
 
   const toggleRecording = () => {
     if (isRecording) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignore
-      }
-      setIsRecording(false);
-      setInterimText('');
+      stopSpeechRecognition();
       return;
     }
 
@@ -105,6 +113,7 @@ export const LectureRecorderModal: React.FC<LectureRecorderModalProps> = ({
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = 'en-US';
+    shouldKeepRecordingRef.current = true;
 
     recognition.onresult = (event: any) => {
       let finalized = '';
@@ -121,20 +130,36 @@ export const LectureRecorderModal: React.FC<LectureRecorderModalProps> = ({
     };
 
     recognition.onerror = (ev: any) => {
-      if (ev.error !== 'no-speech') {
-        setSpeechError(`Microphone status: ${ev.error}. You can continue typing or pasting transcript.`);
-        setIsRecording(false);
-      }
+      if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+      shouldKeepRecordingRef.current = false;
+      setSpeechError(`Microphone status: ${ev.error}. You can continue typing or pasting transcript.`);
+      setIsRecording(false);
     };
 
     recognition.onend = () => {
+      // Chrome/Edge auto-ends continuous SpeechRecognition after ~60s of speech or silence.
+      // Automatically restart while the user still has recording active.
+      if (shouldKeepRecordingRef.current && recognitionRef.current === recognition) {
+        try {
+          recognition.start();
+          return;
+        } catch {
+          // Fall through to cleanly stop if browser refuses restart
+        }
+      }
       setIsRecording(false);
       setInterimText('');
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-    setIsRecording(true);
+    try {
+      recognition.start();
+      setIsRecording(true);
+    } catch (err: any) {
+      shouldKeepRecordingRef.current = false;
+      setSpeechError(err?.message || 'Unable to start microphone recording. Check browser permissions.');
+      setIsRecording(false);
+    }
   };
 
   const handleGenerateNotes = async () => {

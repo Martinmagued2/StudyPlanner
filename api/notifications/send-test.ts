@@ -46,6 +46,17 @@ export default async function handler(req: any, res: any) {
   const type = (body.type || 'digest') as 'digest' | 'deadline' | 'nudge';
   const snapshot = body.snapshot || {};
 
+  // Prevent open email relay abuse: require same-origin request AND either GMAIL_USER or a valid userId
+  const host = String(req.headers?.host || '').toLowerCase();
+  const origin = String(req.headers?.origin || req.headers?.referer || '').toLowerCase();
+  const isSameOrigin = !origin || (host && origin.includes(host));
+  if (!isSameOrigin || (!userId && to.toLowerCase() !== String(process.env.GMAIL_USER || '').trim().toLowerCase())) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Forbidden: test email requests must originate from StudyPlanner for a signed-in user.'
+    });
+  }
+
   if (!to || !to.includes('@')) {
     return res.status(400).json({ ok: false, error: 'Please provide a valid recipient email address.' });
   }

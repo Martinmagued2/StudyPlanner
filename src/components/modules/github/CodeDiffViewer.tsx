@@ -139,12 +139,14 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
   const [replyingToId, setReplyingToId] = useState<number | null>(null);
   const [replyBody, setReplyBody] = useState('');
   const [submittingReply, setSubmittingReply] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
 
   const commentsByFileAndLine = useMemo(() => {
     const map = new Map<string, GitHubPRReviewComment[]>();
     for (const c of reviewComments) {
       const lineNum = c.line || c.originalLine || 0;
-      const key = `${c.path}::${lineNum}`;
+      const side = c.side || 'RIGHT';
+      const key = `${c.path}::${side}::${lineNum}`;
       const existing = map.get(key) || [];
       existing.push(c);
       map.set(key, existing);
@@ -155,6 +157,7 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
   const handlePostInline = async () => {
     if (!activeComposer || !composerBody.trim() || !onAddInlineComment) return;
     setSubmittingComment(true);
+    setCommentError(null);
     try {
       await onAddInlineComment({
         path: activeComposer.path,
@@ -164,18 +167,23 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
       });
       setComposerBody('');
       setActiveComposer(null);
+    } catch (err: any) {
+      setCommentError(err?.message || 'Failed to post inline review comment.');
     } finally {
       setSubmittingComment(false);
     }
   };
 
-  const handlePostReply = async (commentId: number) => {
+  const handlePostReply = async (rootCommentId: number) => {
     if (!replyBody.trim() || !onReplyComment) return;
     setSubmittingReply(true);
+    setCommentError(null);
     try {
-      await onReplyComment(commentId, replyBody.trim());
+      await onReplyComment(rootCommentId, replyBody.trim());
       setReplyBody('');
       setReplyingToId(null);
+    } catch (err: any) {
+      setCommentError(err?.message || 'Failed to post reply.');
     } finally {
       setSubmittingReply(false);
     }
@@ -301,7 +309,7 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
                           activeComposer.side === targetSide;
                         const anchoredComments =
                           targetLine && line.type !== 'hunk'
-                            ? commentsByFileAndLine.get(`${file.filename}::${targetLine}`) || []
+                            ? commentsByFileAndLine.get(`${file.filename}::${targetSide}::${targetLine}`) || []
                             : [];
 
                         const rowBg =
@@ -418,7 +426,7 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
                                             <button
                                               type="button"
                                               disabled={submittingReply || !replyBody.trim()}
-                                              onClick={() => handlePostReply(c.id)}
+                                              onClick={() => handlePostReply(c.inReplyToId || c.id)}
                                               className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
                                             >
                                               {submittingReply ? '...' : 'Reply'}
@@ -488,50 +496,166 @@ export const CodeDiffViewer: React.FC<CodeDiffViewerProps> = ({
                     </tbody>
                   </table>
                 ) : (
-                  /* Split Side-by-Side Diff Mode */
+                  /* Split Side-by-Side Diff Mode (paired del/add rows + inline comment support) */
                   <table className="w-full border-collapse table-fixed">
                     <tbody>
-                      {lines.map((line, idx) => {
-                        if (line.type === 'hunk') {
-                          return (
-                            <tr key={idx} className="bg-sky-50/80 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300">
-                              <td colSpan={4} className="px-3 py-1">
-                                {line.content}
-                              </td>
-                            </tr>
-                          );
+                      {(() => {
+                        const splitRows: Array<
+                          | { kind: 'hunk'; content: string }
+                          | { kind: 'pair'; left: ParsedDiffLine | null; right: ParsedDiffLine | null }
+                        > = [];
+                        let i = 0;
+                        while (i < lines.length) {
+                          const cur = lines[i];
+                          if (cur.type === 'hunk') {
+                            splitRows.push({ kind: 'hunk', content: cur.content });
+                            i++;
+                          } else if (cur.type === 'context') {
+                            splitRows.push({ kind: 'pair', left: cur, right: cur });
+                            i++;
+                          } else if (cur.type === 'del') {
+                            const dels: ParsedDiffLine[] = [];
+                            const adds: ParsedDiffLine[] = [];
+                            while (i < lines.length && lines[i].type === 'del') dels.push(lines[i++]);
+                            while (i < lines.length && lines[i].type === 'add') adds.push(lines[i++]);
+                            const count = Math.max(dels.length, adds.length);
+                            for (let k = 0; k < count; k++) {
+                              splitRows.push({ kind: 'pair', left: dels[k] || null, right: adds[k] || null });
+                            }
+                          } else {
+                            splitRows.push({ kind: 'pair', left: null, right: cur });
+                            i++;
+                          }
                         }
-                        const leftText = line.type === 'add' ? '' : line.content;
-                        const rightText = line.type === 'del' ? '' : line.content;
-                        return (
-                          <tr key={idx} className="border-b border-slate-100/60 dark:border-slate-800/40">
-                            <td className={`w-10 px-2 py-0.5 text-right select-none text-slate-400 border-r border-slate-100 dark:border-slate-800 ${line.type === 'del' ? 'bg-rose-50/80 dark:bg-rose-950/30' : ''}`}>
-                              {line.oldLine ?? ''}
-                            </td>
-                            <td className={`px-2 py-0.5 whitespace-pre-wrap break-all border-r border-slate-200 dark:border-slate-800 ${line.type === 'del' ? 'bg-rose-50/80 dark:bg-rose-950/30' : ''}`}>
-                              {leftText && (
-                                <span
-                                  dangerouslySetInnerHTML={{
-                                    __html: highlightCodeLine(leftText, lang)
-                                  }}
-                                />
+
+                        return splitRows.map((row, rIdx) => {
+                          if (row.kind === 'hunk') {
+                            return (
+                              <tr key={rIdx} className="bg-sky-50/80 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300">
+                                <td colSpan={4} className="px-3 py-1">
+                                  {row.content}
+                                </td>
+                              </tr>
+                            );
+                          }
+                          const leftComments =
+                            row.left?.oldLine
+                              ? commentsByFileAndLine.get(`${file.filename}::LEFT::${row.left.oldLine}`) || []
+                              : [];
+                          const rightComments =
+                            row.right?.newLine
+                              ? commentsByFileAndLine.get(`${file.filename}::RIGHT::${row.right.newLine}`) || []
+                              : [];
+                          const rowComments = [...leftComments, ...rightComments];
+                          const isComposerRow =
+                            activeComposer &&
+                            activeComposer.path === file.filename &&
+                            ((activeComposer.side === 'LEFT' && activeComposer.line === row.left?.oldLine) ||
+                              (activeComposer.side === 'RIGHT' && activeComposer.line === row.right?.newLine));
+
+                          return (
+                            <React.Fragment key={rIdx}>
+                              <tr className="group border-b border-slate-100/60 dark:border-slate-800/40">
+                                <td className={`w-12 px-2 py-0.5 text-right select-none text-slate-400 border-r border-slate-100 dark:border-slate-800 ${row.left?.type === 'del' ? 'bg-rose-50/80 dark:bg-rose-950/30' : ''}`}>
+                                  <div className="flex items-center justify-end gap-1">
+                                    {canComment && row.left?.oldLine && row.left.type === 'del' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setActiveComposer({ path: file.filename, line: row.left!.oldLine!, side: 'LEFT' });
+                                          setComposerBody('');
+                                        }}
+                                        className="opacity-0 group-hover:opacity-100 w-3.5 h-3.5 rounded bg-blue-600 text-white inline-flex items-center justify-center"
+                                        title={`Comment on old line ${row.left.oldLine}`}
+                                      >
+                                        <Plus className="w-2.5 h-2.5" />
+                                      </button>
+                                    )}
+                                    <span>{row.left?.oldLine ?? ''}</span>
+                                  </div>
+                                </td>
+                                <td className={`px-2 py-0.5 whitespace-pre-wrap break-all border-r border-slate-200 dark:border-slate-800 ${row.left?.type === 'del' ? 'bg-rose-50/80 dark:bg-rose-950/30' : ''}`}>
+                                  {row.left?.content && (
+                                    <span dangerouslySetInnerHTML={{ __html: highlightCodeLine(row.left.content, lang) }} />
+                                  )}
+                                </td>
+                                <td className={`w-12 px-2 py-0.5 text-right select-none text-slate-400 border-r border-slate-100 dark:border-slate-800 ${row.right?.type === 'add' ? 'bg-emerald-50/80 dark:bg-emerald-950/30' : ''}`}>
+                                  <div className="flex items-center justify-end gap-1">
+                                    {canComment && row.right?.newLine && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setActiveComposer({ path: file.filename, line: row.right!.newLine!, side: 'RIGHT' });
+                                          setComposerBody('');
+                                        }}
+                                        className="opacity-0 group-hover:opacity-100 w-3.5 h-3.5 rounded bg-blue-600 text-white inline-flex items-center justify-center"
+                                        title={`Comment on line ${row.right.newLine}`}
+                                      >
+                                        <Plus className="w-2.5 h-2.5" />
+                                      </button>
+                                    )}
+                                    <span>{row.right?.newLine ?? ''}</span>
+                                  </div>
+                                </td>
+                                <td className={`px-2 py-0.5 whitespace-pre-wrap break-all ${row.right?.type === 'add' ? 'bg-emerald-50/80 dark:bg-emerald-950/30' : ''}`}>
+                                  {row.right?.content && (
+                                    <span dangerouslySetInnerHTML={{ __html: highlightCodeLine(row.right.content, lang) }} />
+                                  )}
+                                </td>
+                              </tr>
+                              {rowComments.length > 0 && (
+                                <tr>
+                                  <td colSpan={4} className="p-2.5 bg-amber-50/50 dark:bg-amber-950/20 border-y border-amber-200/70 dark:border-amber-800/50 font-sans">
+                                    <div className="space-y-2 max-w-2xl">
+                                      {rowComments.map(c => (
+                                        <div key={c.id} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                                          <div className="flex items-center justify-between">
+                                            <span className="font-bold text-slate-800 dark:text-slate-100">@{c.userLogin}</span>
+                                            <span className="text-[10px] text-slate-400">{new Date(c.createdAt).toLocaleString()}</span>
+                                          </div>
+                                          <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{c.body}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </td>
+                                </tr>
                               )}
-                            </td>
-                            <td className={`w-10 px-2 py-0.5 text-right select-none text-slate-400 border-r border-slate-100 dark:border-slate-800 ${line.type === 'add' ? 'bg-emerald-50/80 dark:bg-emerald-950/30' : ''}`}>
-                              {line.newLine ?? ''}
-                            </td>
-                            <td className={`px-2 py-0.5 whitespace-pre-wrap break-all ${line.type === 'add' ? 'bg-emerald-50/80 dark:bg-emerald-950/30' : ''}`}>
-                              {rightText && (
-                                <span
-                                  dangerouslySetInnerHTML={{
-                                    __html: highlightCodeLine(rightText, lang)
-                                  }}
-                                />
+                              {isComposerRow && activeComposer && (
+                                <tr>
+                                  <td colSpan={4} className="p-3 bg-blue-50/70 dark:bg-blue-950/30 border-y border-blue-200 dark:border-blue-800 font-sans">
+                                    <div className="max-w-2xl space-y-2">
+                                      <div className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+                                        Inline comment on {file.filename} ({activeComposer.side} Line {activeComposer.line})
+                                      </div>
+                                      <textarea
+                                        rows={2}
+                                        value={composerBody}
+                                        onChange={e => setComposerBody(e.target.value)}
+                                        placeholder="Write your inline code review comment..."
+                                        className="w-full px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs focus:outline-none"
+                                      />
+                                      {commentError && <div className="text-[11px] text-rose-600">{commentError}</div>}
+                                      <div className="flex justify-end gap-2">
+                                        <button type="button" onClick={() => setActiveComposer(null)} className="px-3 py-1.5 rounded-lg text-xs text-slate-500">
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={submittingComment || !composerBody.trim()}
+                                          onClick={handlePostInline}
+                                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
+                                        >
+                                          {submittingComment ? 'Posting...' : 'Add Review Comment'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
                               )}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                            </React.Fragment>
+                          );
+                        });
+                      })()}
                     </tbody>
                   </table>
                 )}
