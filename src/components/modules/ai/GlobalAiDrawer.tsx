@@ -463,7 +463,7 @@ export const GlobalAiDrawer: React.FC = () => {
                 <div className="rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/60 flex items-center gap-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
                   <span>
-                    Thinking with {selectedGeminiModel === 'auto' ? 'Gemini (Auto • 2.5 Flash)' : selectedGeminiModel}...
+                    Thinking with {selectedGeminiModel === 'auto' ? 'Gemini (Auto • 3.8 Flash)' : selectedGeminiModel}...
                   </span>
                 </div>
               </div>

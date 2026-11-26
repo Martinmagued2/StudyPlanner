@@ -300,16 +300,16 @@ export function getGeminiApiKey(): string {
 
 export const GEMINI_MODEL_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'auto', label: 'Auto (Recommended • Latest Active)' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Legacy)' }
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.8-pro', label: 'Gemini 3.8 Pro' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' }
 ];
 
 export const GEMINI_FLASH_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-pro'
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite'
 ];
 
 export function getSelectedGeminiModel(): string {

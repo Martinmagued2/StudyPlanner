@@ -74,7 +74,7 @@ async function queryGeminiWithOptionalImage(
     return null;
   };
 
-  const models = getPreferredGeminiModels(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
+  const models = getPreferredGeminiModels(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']);
   const direct = await tryModels(models);
   if (direct) return direct;
 

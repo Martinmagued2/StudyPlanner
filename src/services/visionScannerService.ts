@@ -75,7 +75,7 @@ Output clean Markdown with:
     ? `${promptByMode[mode]}\n\nAdditional user context: ${extraNotes.trim()}`
     : promptByMode[mode];
 
-  const models = getPreferredGeminiModels(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
+  const models = getPreferredGeminiModels(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']);
   let lastError = 'Gemini Vision request failed.';
 
   for (const model of models) {
