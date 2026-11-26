@@ -40,6 +40,7 @@ const WorkspaceContent: React.FC = () => {
   const {
     user,
     activeView,
+    setActiveView,
     isBriefingOpen,
     setIsBriefingOpen,
     isSyncModalOpen,
@@ -47,6 +48,16 @@ const WorkspaceContent: React.FC = () => {
     isDbModalOpen,
     setIsDbModalOpen
   } = useApp();
+
+  // Auto-open GitHub Hub when returning from GitHub OAuth (?code=...&state=nook_gh_...)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('code') && (params.get('state') || '').startsWith('nook_gh_')) {
+        setActiveView('github');
+      }
+    } catch { }
+  }, [setActiveView]);
 
   const [sharedRoomParam, setSharedRoomParam] = useState<string | null>(() => {
     try {

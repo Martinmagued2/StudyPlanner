@@ -835,18 +835,36 @@ async function ghFetchJson<T = any>(endpoint: string, init?: RequestInit, token?
   return data as T;
 }
 
-export async function checkGitHubOAuthStatus(): Promise<{ oauthConfigured: boolean; clientIdConfigured: boolean }> {
+export async function checkGitHubOAuthStatus(): Promise<{
+  oauthConfigured: boolean;
+  clientIdConfigured: boolean;
+  clientSecretConfigured: boolean;
+  error?: string;
+}> {
   try {
-    const r = await fetch('/api/github/oauth?action=status');
+    const r = await fetch(`/api/github/oauth?action=status&_t=${Date.now()}`, { cache: 'no-store' });
     const ct = r.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return { oauthConfigured: false, clientIdConfigured: false };
+    if (!ct.includes('application/json')) {
+      return {
+        oauthConfigured: false,
+        clientIdConfigured: false,
+        clientSecretConfigured: false,
+        error: `Endpoint /api/github/oauth returned HTTP ${r.status} (${ct || 'non-JSON'}).`
+      };
+    }
     const data = await r.json();
     return {
       oauthConfigured: Boolean(data.oauthConfigured),
-      clientIdConfigured: Boolean(data.clientIdConfigured)
+      clientIdConfigured: Boolean(data.clientIdConfigured),
+      clientSecretConfigured: Boolean(data.clientSecretConfigured)
     };
-  } catch {
-    return { oauthConfigured: false, clientIdConfigured: false };
+  } catch (err: any) {
+    return {
+      oauthConfigured: false,
+      clientIdConfigured: false,
+      clientSecretConfigured: false,
+      error: err?.message || 'Unable to reach /api/github/oauth.'
+    };
   }
 }
 

@@ -58,6 +58,12 @@ export const GitHubWorkspaceView: React.FC = () => {
   const [tokenInput, setTokenInput] = useState(getGitHubToken());
   const [isConnected, setIsConnected] = useState(Boolean(getGitHubToken()));
   const [oauthAvailable, setOauthAvailable] = useState(false);
+  const [checkingOAuth, setCheckingOAuth] = useState(false);
+  const [oauthDiag, setOauthDiag] = useState<{
+    clientIdConfigured: boolean;
+    clientSecretConfigured: boolean;
+    error?: string;
+  }>({ clientIdConfigured: false, clientSecretConfigured: false });
 
   const [currentUser, setCurrentUser] = useState<GitHubUserProfile | null>(null);
   const [orgs, setOrgs] = useState<GitHubOrgItem[]>([]);
@@ -104,9 +110,31 @@ export const GitHubWorkspaceView: React.FC = () => {
     setGithubNavTarget(null);
   }, [githubNavTarget, repos]);
 
+  const refreshOAuthStatus = async () => {
+    setCheckingOAuth(true);
+    try {
+      const s = await checkGitHubOAuthStatus();
+      setOauthAvailable(s.oauthConfigured);
+      setOauthDiag({
+        clientIdConfigured: s.clientIdConfigured,
+        clientSecretConfigured: s.clientSecretConfigured,
+        error: s.error
+      });
+    } finally {
+      setCheckingOAuth(false);
+    }
+  };
+
+  // Re-check live OAuth status whenever the Auth Modal opens
+  useEffect(() => {
+    if (showAuthModal) {
+      refreshOAuthStatus();
+    }
+  }, [showAuthModal]);
+
   // Check OAuth server availability & handle OAuth callback (?code=...&state=nook_gh_...)
   useEffect(() => {
-    checkGitHubOAuthStatus().then(s => setOauthAvailable(s.oauthConfigured));
+    refreshOAuthStatus();
 
     try {
       const params = new URLSearchParams(window.location.search);
@@ -674,8 +702,34 @@ export const GitHubWorkspaceView: React.FC = () => {
                 <ShieldCheck className="w-4 h-4" /> Sign in via GitHub OAuth
               </button>
             ) : (
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-                <strong>GitHub OAuth / App:</strong> Add <code className="font-mono">GITHUB_CLIENT_ID</code> &amp; <code className="font-mono">GITHUB_CLIENT_SECRET</code> in Vercel Environment Variables to enable 1-click OAuth, or connect immediately below with a Personal Access Token.
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 space-y-2">
+                <div>
+                  <strong>GitHub OAuth / App:</strong> Add <code className="font-mono">GITHUB_CLIENT_ID</code> &amp; <code className="font-mono">GITHUB_CLIENT_SECRET</code> in Vercel Environment Variables (with <strong>Production</strong> enabled) and <strong>Redeploy</strong> to enable 1-click OAuth, or connect immediately below with a Personal Access Token.
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                  <div className="flex items-center gap-2 text-[10px] font-mono">
+                    <span className={oauthDiag.clientIdConfigured ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400'}>
+                      CLIENT_ID: {oauthDiag.clientIdConfigured ? '✓ Detected' : '✗ Missing'}
+                    </span>
+                    <span className={oauthDiag.clientSecretConfigured ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400'}>
+                      CLIENT_SECRET: {oauthDiag.clientSecretConfigured ? '✓ Detected' : '✗ Missing'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={refreshOAuthStatus}
+                    disabled={checkingOAuth}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${checkingOAuth ? 'animate-spin' : ''}`} />
+                    {checkingOAuth ? 'Checking...' : 'Re-check'}
+                  </button>
+                </div>
+                {oauthDiag.error && (
+                  <div className="text-[10px] text-rose-600 dark:text-rose-400">
+                    Endpoint check: {oauthDiag.error}
+                  </div>
+                )}
               </div>
             )}
 

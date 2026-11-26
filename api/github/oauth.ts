@@ -7,7 +7,7 @@
  */
 export default async function handler(req: any, res: any) {
   const clientId = (process.env.GITHUB_CLIENT_ID || process.env.VITE_GITHUB_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.GITHUB_CLIENT_SECRET || '').trim();
+  const clientSecret = (process.env.GITHUB_CLIENT_SECRET || process.env.VITE_GITHUB_CLIENT_SECRET || '').trim();
 
   if (req.method === 'GET') {
     const action = String(req.query?.action || 'status');
@@ -16,7 +16,8 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({
         ok: true,
         oauthConfigured: Boolean(clientId && clientSecret),
-        clientIdConfigured: Boolean(clientId)
+        clientIdConfigured: Boolean(clientId),
+        clientSecretConfigured: Boolean(clientSecret)
       });
     }
 
