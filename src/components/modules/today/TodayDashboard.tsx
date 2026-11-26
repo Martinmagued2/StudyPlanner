@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../../context/AppContext';
 import { MeetingSlot, AcademicMode } from '../../../types';
 import { getLiveScheduleStatus, toLocalDateKey, formatTime12h } from '../../../services/academicScheduleService';
+import { GitHubDashboardWidget } from './GitHubDashboardWidget';
 import {
   CheckSquare,
   FileCheck2,
@@ -786,6 +787,9 @@ export const TodayDashboard: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* ENGINEERING & GITHUB COMMAND CENTER */}
+      <GitHubDashboardWidget />
 
       {/* Main Grid: What Should I Do Now & Today's Schedule */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

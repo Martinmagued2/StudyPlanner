@@ -13,7 +13,9 @@ import {
   HelpCircle,
   Award,
   X,
-  Bot
+  Bot,
+  GitPullRequest,
+  FolderGit2
 } from 'lucide-react';
 
 export const CommandPalette: React.FC = () => {
@@ -26,6 +28,7 @@ export const CommandPalette: React.FC = () => {
     notes,
     files,
     setActiveView,
+    setGithubNavTarget,
     navigateToCourse,
     openQuickCreate,
     startFocusTimer,
@@ -41,6 +44,14 @@ export const CommandPalette: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen(!isCommandPaletteOpen);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setGithubNavTarget({ tab: 'repos' });
+        setActiveView('github');
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setGithubNavTarget({ tab: 'prs' });
+        setActiveView('github');
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
         e.preventDefault();
         openQuickCreate('task');
@@ -73,6 +84,8 @@ export const CommandPalette: React.FC = () => {
 
   // Core Actions
   const actions = [
+    { id: 'act_gh_prs', label: 'Open GitHub Pull Requests & Reviews (Ctrl+Shift+P)', icon: <GitPullRequest className="w-4 h-4 text-purple-600" />, action: () => { setGithubNavTarget({ tab: 'prs' }); setActiveView('github'); } },
+    { id: 'act_gh_repos', label: 'Open GitHub Repositories & Project Dashboard (Ctrl+Shift+G)', icon: <FolderGit2 className="w-4 h-4 text-indigo-600" />, action: () => { setGithubNavTarget({ tab: 'repos' }); setActiveView('github'); } },
     { id: 'act_new_task', label: 'Create New Task', icon: <Plus className="w-4 h-4" />, action: () => openQuickCreate('task') },
     { id: 'act_new_note', label: 'Create New Lecture Note', icon: <FileText className="w-4 h-4" />, action: () => openQuickCreate('note') },
     { id: 'act_new_asg', label: 'Add Course Assignment', icon: <FileCheck2 className="w-4 h-4" />, action: () => openQuickCreate('assignment') },

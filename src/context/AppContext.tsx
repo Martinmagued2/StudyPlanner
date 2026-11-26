@@ -38,7 +38,8 @@ import {
   StoredAccountRecord,
   NoteFolder,
   NotificationPreferences,
-  EmailNotificationLog
+  EmailNotificationLog,
+  GitHubNotificationPreferences
 } from '../types';
 import { uploadToCloud, fetchFromCloud, CloudWorkspacePayload } from '../services/cloudSync';
 import {
@@ -90,7 +91,14 @@ import {
   supabaseSignUp,
   supabaseSignIn
 } from '../services/supabase';
-import { fetchRepoCommits, getGitHubToken } from '../services/githubService';
+import {
+  fetchRepoCommits,
+  getGitHubToken,
+  fetchGitHubNotifications,
+  fetchWebhookEventsFeed,
+  fetchAuthenticatedUser,
+  searchGitHubPullRequests
+} from '../services/githubService';
 import {
   GEMINI_FLASH_MODELS,
   discoverActiveFlashModels,
@@ -146,6 +154,7 @@ export type ActiveView =
   | 'quizzes'
   | 'exams'
   | 'grades'
+  | 'github'
   | 'reminders'
   | 'integrations'
   | 'backups'
@@ -339,8 +348,14 @@ interface AppContextType {
   syncGitHubRepo: (repoId: string) => Promise<boolean>;
   deleteGitHubRepo: (repoId: string) => void;
   addCommitBriefAsTask: (commit: any, courseId: string) => void;
+  githubNavTarget: { tab?: 'prs' | 'repos' | 'project' | 'issues'; repoFullName?: string; prNumber?: number } | null;
+  setGithubNavTarget: (target: { tab?: 'prs' | 'repos' | 'project' | 'issues'; repoFullName?: string; prNumber?: number } | null) => void;
+  githubNotificationPreferences: GitHubNotificationPreferences;
+  updateGitHubNotificationPreferences: (updates: Partial<GitHubNotificationPreferences>) => void;
+  syncGitHubNotificationsNow: () => Promise<number>;
 
   notifications: AppNotification[];
+  addAppNotification: (notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'> & { timestamp?: string }) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   reminderLogs: ReminderLog[];
@@ -4522,6 +4537,186 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]);
   };
 
+  const [githubNavTarget, setGithubNavTarget] = useState<{
+    tab?: 'prs' | 'repos' | 'project' | 'issues';
+    repoFullName?: string;
+    prNumber?: number;
+  } | null>(null);
+
+  const defaultGithubNotifPrefs: GitHubNotificationPreferences = {
+    reviewRequested: true,
+    mentions: true,
+    prApprovedOrRejected: true,
+    prNewCommits: true,
+    reviewConversationNeedsResponse: true,
+    branchUpdates: true,
+    assignedIssueUpdates: true,
+    approachingMilestones: true
+  };
+  const [githubNotificationPreferences, setGithubNotificationPreferences] = useState<GitHubNotificationPreferences>(() =>
+    loadStored('github_notification_prefs', defaultGithubNotifPrefs)
+  );
+
+  const updateGitHubNotificationPreferences = useCallback(
+    (updates: Partial<GitHubNotificationPreferences>) => {
+      setGithubNotificationPreferences(prev => {
+        const next = { ...prev, ...updates };
+        saveStored('github_notification_prefs', next);
+        return next;
+      });
+    },
+    [storageKey]
+  );
+
+  const addAppNotification = useCallback(
+    (notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'> & { timestamp?: string }) => {
+      setNotifications(prev => [
+        {
+          ...notif,
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: notif.timestamp || 'Just now',
+          createdAt: new Date().toISOString(),
+          read: false
+        },
+        ...prev
+      ].slice(0, 80));
+    },
+    []
+  );
+
+  const syncGitHubNotificationsNow = useCallback(async (): Promise<number> => {
+    const token = getGitHubToken().trim();
+    if (!token) return 0;
+
+    const prefs = githubNotificationPreferences;
+    const isAllowed = (cat: AppNotification['githubCategory']): boolean => {
+      switch (cat) {
+        case 'review_requested': return prefs.reviewRequested;
+        case 'mention': return prefs.mentions;
+        case 'pr_approved':
+        case 'pr_changes_requested': return prefs.prApprovedOrRejected;
+        case 'pr_new_commits': return prefs.prNewCommits;
+        case 'review_thread': return prefs.reviewConversationNeedsResponse;
+        case 'branch_update': return prefs.branchUpdates;
+        case 'issue_assigned': return prefs.assignedIssueUpdates;
+        case 'milestone_due': return prefs.approachingMilestones;
+        default: return true;
+      }
+    };
+
+    try {
+      const [ghUser, ghNotifs, reviewRequestedPrs] = await Promise.all([
+        fetchAuthenticatedUser(token).catch(() => null),
+        fetchGitHubNotifications(token).catch(() => []),
+        searchGitHubPullRequests('is:pr is:open review-requested:@me', undefined, token).catch(() => [])
+      ]);
+
+      const repoNames = githubRepos.map(r => `${r.owner}/${r.repo}`);
+      const webhookEvents = await fetchWebhookEventsFeed(repoNames, ghUser?.login).catch(() => []);
+
+      const incoming: AppNotification[] = [];
+
+      // 1. Live review-requested PRs
+      for (const pr of reviewRequestedPrs.slice(0, 10)) {
+        if (!isAllowed('review_requested')) continue;
+        incoming.push({
+          id: `gh_rr_${pr.repoFullName}_${pr.number}`,
+          title: `Review Requested: ${pr.repoFullName}#${pr.number}`,
+          message: `@${pr.author.login} requested your review on "${pr.title}".`,
+          type: 'github',
+          priority: 'urgent',
+          githubCategory: 'review_requested',
+          repoFullName: pr.repoFullName,
+          prNumber: pr.number,
+          actorLogin: pr.author.login,
+          actorAvatar: pr.author.avatarUrl,
+          timestamp: new Date(pr.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: pr.updatedAt,
+          read: false,
+          link: 'github'
+        });
+      }
+
+      // 2. Live GitHub REST notifications
+      for (const item of ghNotifs.slice(0, 15)) {
+        const cat: AppNotification['githubCategory'] =
+          item.reason === 'review_requested'
+            ? 'review_requested'
+            : item.reason === 'mention' || item.reason === 'team_mention'
+              ? 'mention'
+              : item.reason === 'assign'
+                ? 'issue_assigned'
+                : 'review_thread';
+        if (!isAllowed(cat)) continue;
+        incoming.push({
+          id: `gh_notif_${item.id}`,
+          title: `${item.repoFullName}${item.prNumber ? `#${item.prNumber}` : item.issueNumber ? `#${item.issueNumber}` : ''}`,
+          message: `[${item.reason.replace(/_/g, ' ')}] ${item.subjectTitle}`,
+          type: 'github',
+          priority: cat === 'review_requested' ? 'urgent' : cat === 'mention' ? 'high' : 'medium',
+          githubCategory: cat,
+          repoFullName: item.repoFullName,
+          prNumber: item.prNumber,
+          issueNumber: item.issueNumber,
+          timestamp: new Date(item.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: item.updatedAt,
+          read: !item.unread,
+          link: 'github'
+        });
+      }
+
+      // 3. Real-time GitHub Webhook events persisted via /api/github/webhook
+      for (const ev of webhookEvents.slice(0, 20)) {
+        const cat = (ev.category || 'general') as AppNotification['githubCategory'];
+        if (!isAllowed(cat)) continue;
+        incoming.push({
+          id: `gh_wh_${ev.id}`,
+          title: ev.title || `GitHub Update (${ev.repo_full_name})`,
+          message: ev.message || '',
+          type: 'github',
+          priority: (ev.priority || 'medium') as AppNotification['priority'],
+          githubCategory: cat,
+          repoFullName: ev.repo_full_name || undefined,
+          prNumber: ev.pr_number || undefined,
+          issueNumber: ev.issue_number || undefined,
+          actorLogin: ev.sender_login || undefined,
+          actorAvatar: ev.sender_avatar || undefined,
+          externalUrl: ev.html_url || undefined,
+          timestamp: ev.created_at
+            ? new Date(ev.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : 'Just now',
+          createdAt: ev.created_at,
+          read: false,
+          link: 'github'
+        });
+      }
+
+      let addedCount = 0;
+      setNotifications(prev => {
+        const existingIds = new Set(prev.map(p => p.id));
+        const fresh = incoming.filter(i => !existingIds.has(i.id));
+        addedCount = fresh.length;
+        if (fresh.length === 0) return prev;
+        return [...fresh, ...prev].slice(0, 80);
+      });
+      return addedCount;
+    } catch {
+      return 0;
+    }
+  }, [githubNotificationPreferences, githubRepos]);
+
+  // Background poll for GitHub notifications & webhook deliveries when connected
+  useEffect(() => {
+    if (!getGitHubToken()) return;
+    syncGitHubNotificationsNow().catch(() => {});
+    const interval = setInterval(() => {
+      if (getGitHubToken()) {
+        syncGitHubNotificationsNow().catch(() => {});
+      }
+    }, 120000);
+    return () => clearInterval(interval);
+  }, [syncGitHubNotificationsNow]);
+
   // Notifications & Reminders
   const markNotificationRead = (id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
@@ -5258,7 +5453,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncGitHubRepo,
         deleteGitHubRepo,
         addCommitBriefAsTask,
+        githubNavTarget,
+        setGithubNavTarget,
+        githubNotificationPreferences,
+        updateGitHubNotificationPreferences,
+        syncGitHubNotificationsNow,
         notifications,
+        addAppNotification,
         markNotificationRead,
         markAllNotificationsRead,
         reminderLogs,

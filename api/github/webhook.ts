@@ -1,0 +1,229 @@
+import crypto from 'node:crypto';
+import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
+
+/**
+ * GitHub Webhook Receiver & Live Event Feed Endpoint
+ * - POST /api/github/webhook: Verifies X-Hub-Signature-256 (when GITHUB_WEBHOOK_SECRET is configured)
+ *   and normalizes pull_request, pull_request_review, pull_request_review_comment,
+ *   issue_comment, issues, push, and milestone events into real-time notifications.
+ * - GET /api/github/webhook?repos=owner/repo1,owner/repo2&login=myuser:
+ *   Returns recent webhook events matching the user's connected repositories or @login.
+ */
+function verifySignature(rawPayload: string, signatureHeader: string | undefined, secret: string): boolean {
+  if (!secret) return true;
+  if (!signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
+  const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawPayload, 'utf8').digest('hex')}`;
+  const sigBuf = Buffer.from(signatureHeader);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+function extractMentions(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/@([a-zA-Z0-9-]{1,39})/g) || [];
+  return Array.from(new Set(matches.map(m => m.slice(1).toLowerCase())));
+}
+
+export default async function handler(req: any, res: any) {
+  if (req.method === 'GET') {
+    const reposParam = String(req.query?.repos || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+    const loginParam = String(req.query?.login || '').trim().toLowerCase();
+
+    try {
+      const rows = await sbSelect<any>('github_webhook_events', 'select=*&order=created_at.desc&limit=50');
+      const filtered = rows.filter(row => {
+        const repoMatch = reposParam.length > 0 && reposParam.includes(String(row.repo_full_name || '').toLowerCase());
+        const targetLogins: string[] = Array.isArray(row.target_logins)
+          ? row.target_logins.map((l: string) => String(l).toLowerCase())
+          : [];
+        const loginMatch = Boolean(loginParam && targetLogins.includes(loginParam));
+        return repoMatch || loginMatch;
+      });
+      return res.status(200).json({ ok: true, events: filtered });
+    } catch {
+      return res.status(200).json({ ok: true, events: [] });
+    }
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+  }
+
+  const secret = (process.env.GITHUB_WEBHOOK_SECRET || '').trim();
+  const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+  const signature = req.headers?.['x-hub-signature-256'] as string | undefined;
+
+  if (secret && !verifySignature(rawBody, signature, secret)) {
+    return res.status(401).json({ ok: false, error: 'Invalid webhook signature' });
+  }
+
+  let payload: any = {};
+  try {
+    payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+  } catch {
+    return res.status(400).json({ ok: false, error: 'Invalid JSON payload' });
+  }
+
+  const ghEvent = String(req.headers?.['x-github-event'] || 'ping');
+  const deliveryId = String(req.headers?.['x-github-delivery'] || `gh_wh_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+
+  if (ghEvent === 'ping') {
+    return res.status(200).json({ ok: true, pong: true, zen: payload.zen || 'Webhook connected' });
+  }
+
+  const repoFullName = String(payload.repository?.full_name || '');
+  const senderLogin = String(payload.sender?.login || 'github');
+  const senderAvatar = String(payload.sender?.avatar_url || '');
+  const action = String(payload.action || '');
+
+  let title = '';
+  let message = '';
+  let category = 'general';
+  let priority: 'low' | 'medium' | 'high' | 'urgent' = 'medium';
+  let prNumber: number | null = null;
+  let issueNumber: number | null = null;
+  let htmlUrl = String(payload.repository?.html_url || '');
+  const targetLogins = new Set<string>();
+
+  if (ghEvent === 'pull_request' && payload.pull_request) {
+    const pr = payload.pull_request;
+    prNumber = Number(pr.number) || null;
+    htmlUrl = String(pr.html_url || htmlUrl);
+    if (pr.user?.login) targetLogins.add(String(pr.user.login).toLowerCase());
+    for (const r of pr.requested_reviewers || []) {
+      if (r?.login) targetLogins.add(String(r.login).toLowerCase());
+    }
+
+    if (action === 'review_requested') {
+      const requested = payload.requested_reviewer?.login || 'teammate';
+      targetLogins.add(String(requested).toLowerCase());
+      category = 'review_requested';
+      priority = 'urgent';
+      title = `Review Requested: ${repoFullName}#${pr.number}`;
+      message = `@${senderLogin} requested @${requested}'s review on "${pr.title}" (${pr.head?.ref} → ${pr.base?.ref}).`;
+    } else if (action === 'synchronize') {
+      category = 'pr_new_commits';
+      priority = 'medium';
+      title = `New Commits on PR #${pr.number} (${repoFullName})`;
+      message = `@${senderLogin} pushed new commits to "${pr.title}".`;
+    } else if (action === 'closed' && pr.merged) {
+      category = 'pr_approved';
+      priority = 'medium';
+      title = `PR Merged: ${repoFullName}#${pr.number}`;
+      message = `"${pr.title}" was merged into ${pr.base?.ref} by @${senderLogin}.`;
+    } else if (action === 'opened' || action === 'reopened') {
+      category = 'general';
+      priority = 'medium';
+      title = `PR ${action === 'opened' ? 'Opened' : 'Reopened'}: ${repoFullName}#${pr.number}`;
+      message = `@${senderLogin} ${action} "${pr.title}".`;
+    }
+  } else if (ghEvent === 'pull_request_review' && payload.review && payload.pull_request) {
+    const pr = payload.pull_request;
+    const review = payload.review;
+    prNumber = Number(pr.number) || null;
+    htmlUrl = String(review.html_url || pr.html_url || htmlUrl);
+    if (pr.user?.login) targetLogins.add(String(pr.user.login).toLowerCase());
+    const state = String(review.state || '').toLowerCase();
+
+    if (state === 'approved') {
+      category = 'pr_approved';
+      priority = 'high';
+      title = `PR Approved: ${repoFullName}#${pr.number}`;
+      message = `@${senderLogin} approved "${pr.title}".`;
+    } else if (state === 'changes_requested') {
+      category = 'pr_changes_requested';
+      priority = 'urgent';
+      title = `Changes Requested: ${repoFullName}#${pr.number}`;
+      message = `@${senderLogin} requested changes on "${pr.title}".`;
+    } else {
+      category = 'review_thread';
+      priority = 'medium';
+      title = `New Review Comment on ${repoFullName}#${pr.number}`;
+      message = `@${senderLogin} reviewed "${pr.title}".`;
+    }
+  } else if (ghEvent === 'pull_request_review_comment' && payload.comment && payload.pull_request) {
+    const pr = payload.pull_request;
+    prNumber = Number(pr.number) || null;
+    htmlUrl = String(payload.comment.html_url || pr.html_url || htmlUrl);
+    if (pr.user?.login) targetLogins.add(String(pr.user.login).toLowerCase());
+    extractMentions(String(payload.comment.body || '')).forEach(m => targetLogins.add(m));
+    category = 'review_thread';
+    priority = 'high';
+    title = `Review Thread Update: ${repoFullName}#${pr.number}`;
+    message = `@${senderLogin} commented on ${payload.comment.path || 'code'}: "${String(payload.comment.body || '').slice(0, 100)}"`;
+  } else if (ghEvent === 'issue_comment' && payload.comment && payload.issue) {
+    const issue = payload.issue;
+    const isPr = Boolean(issue.pull_request);
+    if (isPr) prNumber = Number(issue.number) || null;
+    else issueNumber = Number(issue.number) || null;
+    htmlUrl = String(payload.comment.html_url || issue.html_url || htmlUrl);
+    const mentions = extractMentions(String(payload.comment.body || ''));
+    mentions.forEach(m => targetLogins.add(m));
+    if (issue.user?.login) targetLogins.add(String(issue.user.login).toLowerCase());
+    category = mentions.length > 0 ? 'mention' : 'review_thread';
+    priority = mentions.length > 0 ? 'high' : 'medium';
+    title = mentions.length > 0 ? `You Were Mentioned in ${repoFullName}#${issue.number}` : `New Comment on ${repoFullName}#${issue.number}`;
+    message = `@${senderLogin}: "${String(payload.comment.body || '').slice(0, 110)}"`;
+  } else if (ghEvent === 'issues' && payload.issue) {
+    const issue = payload.issue;
+    issueNumber = Number(issue.number) || null;
+    htmlUrl = String(issue.html_url || htmlUrl);
+    for (const a of issue.assignees || []) {
+      if (a?.login) targetLogins.add(String(a.login).toLowerCase());
+    }
+    category = 'issue_assigned';
+    priority = action === 'assigned' ? 'high' : 'medium';
+    title = `Issue #${issue.number} (${action || 'updated'}) in ${repoFullName}`;
+    message = `"${issue.title}" — ${action || 'status updated'} by @${senderLogin}.`;
+  } else if (ghEvent === 'push') {
+    const branch = String(payload.ref || '').replace('refs/heads/', '');
+    const count = Array.isArray(payload.commits) ? payload.commits.length : 0;
+    htmlUrl = String(payload.compare || htmlUrl);
+    if (count > 0) {
+      category = 'branch_update';
+      priority = ['main', 'master', 'production', 'develop'].includes(branch) ? 'high' : 'low';
+      title = `${count} new commit(s) pushed to ${repoFullName}@${branch}`;
+      message = `@${senderLogin}: "${String(payload.head_commit?.message || '').split('\n')[0].slice(0, 100)}"`;
+    }
+  } else if (ghEvent === 'milestone' && payload.milestone) {
+    const ms = payload.milestone;
+    htmlUrl = String(ms.html_url || htmlUrl);
+    category = 'milestone_due';
+    priority = 'high';
+    title = `Milestone ${action || 'Updated'}: ${ms.title} (${repoFullName})`;
+    message = ms.due_on ? `Due ${String(ms.due_on).slice(0, 10)} • ${ms.open_issues} open / ${ms.closed_issues} closed` : `${ms.open_issues} open issues`;
+  }
+
+  if (!title) {
+    return res.status(200).json({ ok: true, ignored: true, event: ghEvent, action });
+  }
+
+  const record = {
+    id: deliveryId,
+    event_type: ghEvent,
+    action,
+    repo_full_name: repoFullName,
+    sender_login: senderLogin,
+    sender_avatar: senderAvatar,
+    target_logins: Array.from(targetLogins),
+    pr_number: prNumber,
+    issue_number: issueNumber,
+    title,
+    message,
+    priority,
+    category,
+    html_url: htmlUrl,
+    payload: {
+      ref: payload.ref,
+      state: payload.pull_request?.state || payload.issue?.state || undefined
+    }
+  };
+
+  await sbInsert('github_webhook_events', record).catch(() => false);
+
+  return res.status(200).json({ ok: true, recorded: true, id: deliveryId, category });
+}

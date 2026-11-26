@@ -30,6 +30,7 @@ import { ExamsView } from './components/modules/exams/ExamsView';
 import { GradesView } from './components/modules/grades/GradesView';
 import { AiTutorView } from './components/modules/ai/AiTutorView';
 import { IntegrationsView } from './components/modules/integrations/IntegrationsView';
+import { GitHubWorkspaceView } from './components/modules/github/GitHubWorkspaceView';
 import { RemindersView } from './components/modules/reminders/RemindersView';
 import { BackupsView } from './components/modules/backups/BackupsView';
 import { TrashView } from './components/modules/trash/TrashView';
@@ -109,6 +110,8 @@ const WorkspaceContent: React.FC = () => {
         return <GradesView />;
       case 'integrations':
         return <IntegrationsView />;
+      case 'github':
+        return <GitHubWorkspaceView />;
       case 'reminders':
         return <RemindersView />;
       case 'backups':

@@ -89,12 +89,12 @@ export const CoursesView: React.FC = () => {
         cat.includes('exam') || cat.includes('midterm') || cat.includes('final')
           ? 'exam'
           : cat.includes('quiz')
-          ? 'quiz'
-          : cat.includes('lab')
-          ? 'lab'
-          : cat.includes('project')
-          ? 'project'
-          : 'homework';
+            ? 'quiz'
+            : cat.includes('lab')
+              ? 'lab'
+              : cat.includes('project')
+                ? 'project'
+                : 'homework';
       addGradeItem({
         courseId: createdCourse.id,
         name: g.title,
@@ -192,13 +192,13 @@ export const CoursesView: React.FC = () => {
     setFormSlots(
       course.meetingSlots.length > 0
         ? course.meetingSlots.map((s, idx) => ({
-            id: s.id || `slot_${idx}`,
-            day: s.day,
-            type: s.type,
-            startTime: s.startTime,
-            endTime: s.endTime,
-            location: s.location || course.location
-          }))
+          id: s.id || `slot_${idx}`,
+          day: s.day,
+          type: s.type,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          location: s.location || course.location
+        }))
         : [{ id: '1', day: 1, type: 'lecture', startTime: '10:00', endTime: '11:30', location: course.location || 'Lecture Hall A' }]
     );
     setIsAddModalOpen(true);
@@ -332,21 +332,19 @@ export const CoursesView: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowArchived(false)}
-            className={`px-3 py-1 text-xs rounded-md font-medium transition-colors ${
-              !showArchived
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
-                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
+            className={`px-3 py-1 text-xs rounded-md font-medium transition-colors ${!showArchived
+              ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
           >
             Active Courses ({courses.filter(c => !c.isArchived).length})
           </button>
           <button
             onClick={() => setShowArchived(true)}
-            className={`px-3 py-1 text-xs rounded-md font-medium transition-colors ${
-              showArchived
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
-                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
+            className={`px-3 py-1 text-xs rounded-md font-medium transition-colors ${showArchived
+              ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
           >
             Archived ({courses.filter(c => c.isArchived).length})
           </button>
@@ -723,8 +721,8 @@ export const CoursesView: React.FC = () => {
                                 slot.type === 'lab'
                                   ? 'e.g. Computing Lab 3B or Hardware Suite'
                                   : slot.type === 'lecture'
-                                  ? 'e.g. Turing Lecture Hall 101'
-                                  : 'e.g. Tutorial Room 204'
+                                    ? 'e.g. Turing Lecture Hall 101'
+                                    : 'e.g. Tutorial Room 204'
                               }
                               value={slot.location}
                               onChange={e => updateFormSlot(slot.id, 'location', e.target.value)}

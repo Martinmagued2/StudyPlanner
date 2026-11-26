@@ -493,14 +493,48 @@ export interface EmailNotificationLog {
   sentAt: string;
 }
 
+export type NotificationPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export type GitHubNotificationCategory =
+  | 'review_requested'
+  | 'mention'
+  | 'pr_approved'
+  | 'pr_changes_requested'
+  | 'pr_new_commits'
+  | 'review_thread'
+  | 'branch_update'
+  | 'issue_assigned'
+  | 'milestone_due'
+  | 'general';
+
 export interface AppNotification {
   id: string;
   title: string;
   message: string;
-  type: 'class' | 'assignment' | 'exam' | 'reminder' | 'system';
+  type: 'class' | 'assignment' | 'exam' | 'reminder' | 'system' | 'github';
   timestamp: string;
+  createdAt?: string;
   read: boolean;
   link?: string;
+  priority?: NotificationPriority;
+  githubCategory?: GitHubNotificationCategory;
+  repoFullName?: string;
+  prNumber?: number;
+  issueNumber?: number;
+  actorLogin?: string;
+  actorAvatar?: string;
+  externalUrl?: string;
+}
+
+export interface GitHubNotificationPreferences {
+  reviewRequested: boolean;
+  mentions: boolean;
+  prApprovedOrRejected: boolean;
+  prNewCommits: boolean;
+  reviewConversationNeedsResponse: boolean;
+  branchUpdates: boolean;
+  assignedIssueUpdates: boolean;
+  approachingMilestones: boolean;
 }
 
 export interface IntegrationConnector {

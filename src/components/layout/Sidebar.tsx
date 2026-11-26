@@ -31,7 +31,8 @@ import {
   Smartphone,
   Database,
   LogOut,
-  Bot
+  Bot,
+  GitPullRequest
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -93,6 +94,7 @@ export const Sidebar: React.FC = () => {
     { id: 'quizzes', label: 'AI Quizzes', icon: <HelpCircle className="w-4 h-4" /> },
     { id: 'exams', label: 'Exams & Revision', icon: <Award className="w-4 h-4" />, badge: upcomingExamsCount },
     { id: 'grades', label: 'Grades & GPA', icon: <Calculator className="w-4 h-4" /> },
+    { id: 'github', label: 'GitHub & PRs', icon: <GitPullRequest className="w-4 h-4 text-purple-600" /> },
     { id: 'integrations', label: 'Integrations', icon: <PlugZap className="w-4 h-4" /> },
     { id: 'reminders', label: 'Reminders & Logs', icon: <Bell className="w-4 h-4" /> },
     { id: 'backups', label: 'Backup & Restore', icon: <HardDriveDownload className="w-4 h-4" /> },

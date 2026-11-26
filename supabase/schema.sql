@@ -379,6 +379,28 @@ CREATE TABLE IF NOT EXISTS public.shared_items (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
 );
 
+-- 20. GitHub Webhook Events Table (Real-time PR review requests, mentions, CI & branch updates)
+CREATE TABLE IF NOT EXISTS public.github_webhook_events (
+    id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    action TEXT DEFAULT '',
+    repo_full_name TEXT NOT NULL,
+    sender_login TEXT DEFAULT '',
+    sender_avatar TEXT DEFAULT '',
+    target_logins TEXT[] DEFAULT ARRAY[]::TEXT[],
+    pr_number INTEGER,
+    issue_number INTEGER,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    priority TEXT DEFAULT 'medium',
+    category TEXT DEFAULT 'general',
+    html_url TEXT DEFAULT '',
+    payload JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
+);
+CREATE INDEX IF NOT EXISTS idx_gh_webhooks_repo ON public.github_webhook_events(repo_full_name);
+CREATE INDEX IF NOT EXISTS idx_gh_webhooks_created ON public.github_webhook_events(created_at DESC);
+
 -- ==============================================================================
 -- ENABLE ROW LEVEL SECURITY (RLS) ON ALL TABLES
 -- Permits seamless synchronization with both public anon key and authenticated users
