@@ -136,6 +136,9 @@ export default async function handler(req: any, res: any) {
     return res.status(401).json({ ok: false, error: 'Unauthorized notification runner invocation' });
   }
 
+  const requestedType = String(req.query?.type || 'all').trim().toLowerCase();
+  const shouldRunType = (t: string) => requestedType === 'all' || requestedType === t;
+
   const appUrl =
     process.env.APP_BASE_URL ||
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'https://studyplanner.vercel.app');
@@ -294,7 +297,7 @@ export default async function handler(req: any, res: any) {
       };
 
       // A. Daily Academic Digest
-      if (pref.daily_digest_enabled !== false && local.hour === digestHour) {
+      if (shouldRunType('daily_digest') && pref.daily_digest_enabled !== false && local.hour === digestHour) {
         const recs: string[] = [];
         if (upcomingDeadlines[0]) {
           recs.push(
@@ -322,7 +325,7 @@ export default async function handler(req: any, res: any) {
       }
 
       // B. 3-Day, 2-Day, 1-Day Deadline Reminders
-      if (pref.deadline_reminders_enabled !== false) {
+      if (shouldRunType('deadline_reminder') && pref.deadline_reminders_enabled !== false) {
         const targetDays =
           Array.isArray(pref.reminder_days_before) && pref.reminder_days_before.length > 0
             ? pref.reminder_days_before
@@ -353,7 +356,7 @@ export default async function handler(req: any, res: any) {
 
       // C. Anti-Procrastination Nudge & Weekly Summary
       const nudgeFreq = pref.anti_procrastination_frequency || 'smart';
-      if (pref.anti_procrastination_enabled !== false && nudgeFreq !== 'weekly_only' && local.hour === 12 && pref.last_app_open_at) {
+      if (shouldRunType('anti_procrastination') && pref.anti_procrastination_enabled !== false && nudgeFreq !== 'weekly_only' && local.hour === 12 && pref.last_app_open_at) {
         const lastOpenKey = getUserLocalParts(new Date(pref.last_app_open_at), pref.timezone || 'UTC').dateKey;
         const inactiveDays = diffCalendarDays(local.dateKey, lastOpenKey);
         const minDays = nudgeFreq === 'gentle' ? 3 : 2;
@@ -372,7 +375,7 @@ export default async function handler(req: any, res: any) {
       }
 
       // Weekly Summary (Sundays at 18:00 local time or digestHour)
-      if (pref.weekly_summary_enabled !== false && local.dayOfWeek === 0 && local.hour === 18) {
+      if (shouldRunType('weekly_summary') && pref.weekly_summary_enabled !== false && local.dayOfWeek === 0 && local.hour === 18) {
         const openTasks = tasks.filter(t => !t.completed);
         const weekKey = `wk_${local.dateKey}`;
         const rendered = renderDailyDigestEmail({
