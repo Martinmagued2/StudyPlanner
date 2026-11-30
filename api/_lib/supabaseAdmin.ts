@@ -73,3 +73,37 @@ export async function sbUpsert(
   return res.ok;
 }
 
+export async function sbUpdate(
+  table: string,
+  filterQuery: string,
+  updates: Record<string, any>
+): Promise<boolean> {
+  const cfg = getSupabaseAdminConfig();
+  if (!cfg) return false;
+  const res = await fetch(`${cfg.url}/rest/v1/${table}?${filterQuery}`, {
+    method: 'PATCH',
+    headers: {
+      apikey: cfg.key,
+      Authorization: `Bearer ${cfg.key}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    },
+    body: JSON.stringify(updates)
+  });
+  return res.ok;
+}
+
+export async function sbDelete(table: string, filterQuery: string): Promise<boolean> {
+  const cfg = getSupabaseAdminConfig();
+  if (!cfg) return false;
+  const res = await fetch(`${cfg.url}/rest/v1/${table}?${filterQuery}`, {
+    method: 'DELETE',
+    headers: {
+      apikey: cfg.key,
+      Authorization: `Bearer ${cfg.key}`,
+      'Content-Type': 'application/json'
+    }
+  });
+  return res.ok;
+}
+
