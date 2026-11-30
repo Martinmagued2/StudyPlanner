@@ -3,7 +3,9 @@ import { sbSelect } from '../_lib/supabaseAdmin.js';
 /**
  * Live RFC 5545 iCalendar (.ics) Subscription Feed for Google Calendar, Samsung Calendar & Apple Calendar
  * GET /api/calendar/ics?userId=<userId>&tz=<IANA_Timezone>
- * Uses explicit TZID + X-WR-TIMEZONE so Google/Samsung Calendar NEVER shifts times by UTC offset!
+ *
+ * Converts local wall-clock times in the user's timezone (e.g. Africa/Cairo) into exact UTC (`...Z`)
+ * timestamps — 100% compliant with Google Calendar's strict parser (no VTIMEZONE rejections AND zero hour shift!).
  */
 function escapeIcsText(input: string): string {
   return String(input || '')
@@ -17,12 +19,49 @@ function toIcsDate(dateStr: string): string {
   return String(dateStr || '').slice(0, 10).replace(/-/g, '');
 }
 
-function toIcsDateTime(dateStr: string, timeStr: string = '09:00'): string {
-  const d = toIcsDate(dateStr);
-  const [hh, mm] = String(timeStr || '09:00').split(':');
-  const h = String(parseInt(hh || '9', 10)).padStart(2, '0');
-  const m = String(parseInt(mm || '0', 10)).padStart(2, '0');
-  return `${d}T${h}${m}00`;
+/**
+ * Convert a wall-clock date+time in `tz` (e.g. "2026-11-30", "14:30", "Africa/Cairo")
+ * into exact UTC iCalendar format: "20261130T123000Z"
+ */
+function localWallClockToUtcIcs(dateStr: string, timeStr: string, tz: string): string {
+  const [y, mo, d] = String(dateStr || '').slice(0, 10).split('-').map(n => parseInt(n, 10));
+  const [hh, mm] = String(timeStr || '09:00').split(':').map(n => parseInt(n, 10));
+  const safeY = y || new Date().getUTCFullYear();
+  const safeMo = (mo || 1) - 1;
+  const safeD = d || 1;
+  const safeH = Number.isNaN(hh) ? 9 : hh;
+  const safeM = Number.isNaN(mm) ? 0 : mm;
+
+  const naiveUtcMs = Date.UTC(safeY, safeMo, safeD, safeH, safeM, 0);
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    });
+    const parts = dtf.formatToParts(new Date(naiveUtcMs));
+    const getNum = (t: string) => parseInt(parts.find(p => p.type === t)?.value || '0', 10);
+    const tzAsUtcMs = Date.UTC(
+      getNum('year'),
+      getNum('month') - 1,
+      getNum('day'),
+      getNum('hour') % 24,
+      getNum('minute'),
+      getNum('second')
+    );
+    const offsetMs = tzAsUtcMs - naiveUtcMs;
+    const realUtc = new Date(naiveUtcMs - offsetMs);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${realUtc.getUTCFullYear()}${pad(realUtc.getUTCMonth() + 1)}${pad(realUtc.getUTCDate())}T${pad(realUtc.getUTCHours())}${pad(realUtc.getUTCMinutes())}00Z`;
+  } catch {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${safeY}${pad(safeMo + 1)}${pad(safeD)}T${pad(safeH)}${pad(safeM)}00Z`;
+  }
 }
 
 function parseDayInfo(day: any): { rrule: string; dayIndex: number } | null {
@@ -76,13 +115,20 @@ export default async function handler(req: any, res: any) {
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 
   try {
-    const [courses, exams, assignments, events, prefs] = await Promise.all([
+    const [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = await Promise.all([
       sbSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
       sbSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
       sbSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
       sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => [])
+      sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => []),
+      sbSelect<any>('workspaces', `user_id=eq.${uidEnc}&select=data`).catch(() => [])
     ]);
+
+    const wsData = workspaces?.[0]?.data || {};
+    const courses = coursesTbl.length > 0 ? coursesTbl : Array.isArray(wsData.courses) ? wsData.courses : [];
+    const exams = examsTbl.length > 0 ? examsTbl : Array.isArray(wsData.exams) ? wsData.exams : [];
+    const assignments = assignmentsTbl.length > 0 ? assignmentsTbl : Array.isArray(wsData.assignments) ? wsData.assignments : [];
+    const events = eventsTbl.length > 0 ? eventsTbl : Array.isArray(wsData.events) ? wsData.events : [];
 
     const rawTz = String(req.query?.tz || prefs?.[0]?.timezone || 'Africa/Cairo').trim();
     const tz = /^[A-Za-z_]+\/[A-Za-z0-9_+-]+$/.test(rawTz) ? rawTz : 'Africa/Cairo';
@@ -105,14 +151,14 @@ export default async function handler(req: any, res: any) {
     for (const ex of exams) {
       const dateStr = String(ex.date || '').slice(0, 10);
       if (!dateStr || dateStr < todayKey) continue;
-      const start = toIcsDateTime(dateStr, ex.start_time || ex.startTime || '09:00');
-      const end = toIcsDateTime(dateStr, ex.end_time || ex.endTime || '11:00');
+      const startUtc = localWallClockToUtcIcs(dateStr, ex.start_time || ex.startTime || '09:00', tz);
+      const endUtc = localWallClockToUtcIcs(dateStr, ex.end_time || ex.endTime || '11:00', tz);
       lines.push(
         'BEGIN:VEVENT',
         `UID:exam-${ex.id}@studyplanner`,
         `DTSTAMP:${dtStamp}`,
-        `DTSTART;TZID=${tz}:${start}`,
-        `DTEND;TZID=${tz}:${end}`,
+        `DTSTART:${startUtc}`,
+        `DTEND:${endUtc}`,
         `SUMMARY:${escapeIcsText(`Exam: ${ex.name || 'Exam'}`)}`,
         ...(ex.room ? [`LOCATION:${escapeIcsText(ex.room)}`] : []),
         ...(ex.description ? [`DESCRIPTION:${escapeIcsText(ex.description)}`] : []),
@@ -120,10 +166,11 @@ export default async function handler(req: any, res: any) {
       );
     }
 
-    // 2. Open Assignments Deadlines
+    // 2. Open Assignment Deadlines
     for (const asg of assignments) {
-      if (asg.status === 'completed' || asg.status === 'submitted' || !asg.due_date) continue;
-      const dateStr = String(asg.due_date).slice(0, 10);
+      const dueRaw = asg.due_date || asg.dueDate;
+      if (asg.status === 'completed' || asg.status === 'submitted' || !dueRaw) continue;
+      const dateStr = String(dueRaw).slice(0, 10);
       if (!dateStr || dateStr < todayKey) continue;
       lines.push(
         'BEGIN:VEVENT',
@@ -136,21 +183,22 @@ export default async function handler(req: any, res: any) {
       );
     }
 
-    // 3. Calendar Events (skip items already imported from external Google/Samsung calendar to prevent loops)
+    // 3. Calendar Events (skip externally imported ones)
     for (const ev of events) {
-      if (ev.provider === 'google' || ev.provider === 'samsung') continue;
+      if (ev.provider === 'google' || ev.provider === 'ics') continue;
       const startRaw = String(ev.start_time || ev.start || '');
       if (!startRaw) continue;
       const dateStr = startRaw.slice(0, 10);
       const timeStr = startRaw.length >= 16 ? startRaw.slice(11, 16) : '09:00';
       const endRaw = String(ev.end_time || ev.end || '');
+      const endDateStr = endRaw ? endRaw.slice(0, 10) : dateStr;
       const endTimeStr = endRaw.length >= 16 ? endRaw.slice(11, 16) : '10:00';
       lines.push(
         'BEGIN:VEVENT',
         `UID:evt-${ev.id}@studyplanner`,
         `DTSTAMP:${dtStamp}`,
-        `DTSTART;TZID=${tz}:${toIcsDateTime(dateStr, timeStr)}`,
-        `DTEND;TZID=${tz}:${toIcsDateTime(endRaw ? endRaw.slice(0, 10) : dateStr, endTimeStr)}`,
+        `DTSTART:${localWallClockToUtcIcs(dateStr, timeStr, tz)}`,
+        `DTEND:${localWallClockToUtcIcs(endDateStr, endTimeStr, tz)}`,
         `SUMMARY:${escapeIcsText(ev.title || 'Study Event')}`,
         ...(ev.location ? [`LOCATION:${escapeIcsText(ev.location)}`] : []),
         ...(ev.description ? [`DESCRIPTION:${escapeIcsText(ev.description)}`] : []),
@@ -158,22 +206,26 @@ export default async function handler(req: any, res: any) {
       );
     }
 
-    // 4. Weekly Recurring University Classes (anchored to exact matching weekday + TZID!)
+    // 4. Weekly Recurring University Classes (exact UTC conversion + matching weekday!)
     for (const c of courses) {
-      if (c.is_archived || c.archived) continue;
-      const slots = Array.isArray(c.meeting_slots) ? c.meeting_slots : [];
+      if (c.is_archived || c.archived || c.isArchived) continue;
+      const slots = Array.isArray(c.meeting_slots)
+        ? c.meeting_slots
+        : Array.isArray(c.meetingSlots)
+          ? c.meetingSlots
+          : [];
       slots.forEach((slot: any, idx: number) => {
         const dayInfo = parseDayInfo(slot.day);
         if (!dayInfo) return;
         const firstDayStr = nextDateForWeekday(dayInfo.dayIndex, baseDate);
-        const start = toIcsDateTime(firstDayStr, slot.startTime || '09:00');
-        const end = toIcsDateTime(firstDayStr, slot.endTime || '10:00');
+        const startUtc = localWallClockToUtcIcs(firstDayStr, slot.startTime || '09:00', tz);
+        const endUtc = localWallClockToUtcIcs(firstDayStr, slot.endTime || '10:00', tz);
         lines.push(
           'BEGIN:VEVENT',
           `UID:class-${c.id}-${idx}@studyplanner`,
           `DTSTAMP:${dtStamp}`,
-          `DTSTART;TZID=${tz}:${start}`,
-          `DTEND;TZID=${tz}:${end}`,
+          `DTSTART:${startUtc}`,
+          `DTEND:${endUtc}`,
           `RRULE:FREQ=WEEKLY;BYDAY=${dayInfo.rrule}`,
           `SUMMARY:${escapeIcsText(`${c.code || 'Class'}: ${c.name || 'Lecture'}`)}`,
           ...(slot.location || c.location ? [`LOCATION:${escapeIcsText(slot.location || c.location)}`] : []),

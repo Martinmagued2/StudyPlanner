@@ -12,10 +12,12 @@ function formatIcsDate(dateStr: string): string {
   return String(dateStr || '').slice(0, 10).replace(/-/g, '');
 }
 
-function formatIcsDateTime(dateStr: string, timeStr: string = '09:00'): string {
-  const d = formatIcsDate(dateStr);
-  const [hh, mm] = String(timeStr || '09:00').split(':');
-  return `${d}T${String(parseInt(hh || '9', 10)).padStart(2, '0')}${String(parseInt(mm || '0', 10)).padStart(2, '0')}00`;
+function formatLocalDateTimeToUtcIcs(dateStr: string, timeStr: string = '09:00'): string {
+  const [y, mo, d] = String(dateStr || '').slice(0, 10).split('-').map(n => parseInt(n, 10));
+  const [hh, mm] = String(timeStr || '09:00').split(':').map(n => parseInt(n, 10));
+  const localDate = new Date(y || new Date().getFullYear(), (mo || 1) - 1, d || 1, Number.isNaN(hh) ? 9 : hh, Number.isNaN(mm) ? 0 : mm, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${localDate.getUTCFullYear()}${pad(localDate.getUTCMonth() + 1)}${pad(localDate.getUTCDate())}T${pad(localDate.getUTCHours())}${pad(localDate.getUTCMinutes())}00Z`;
 }
 
 export function getUserIanaTimezone(): string {
@@ -79,8 +81,8 @@ export function downloadStudyPlannerIcs(params: {
       'BEGIN:VEVENT',
       `UID:exam-${ex.id}@studyplanner`,
       `DTSTAMP:${dtStamp}`,
-      `DTSTART;TZID=${tz}:${formatIcsDateTime(d, ex.startTime || '09:00')}`,
-      `DTEND;TZID=${tz}:${formatIcsDateTime(d, ex.endTime || '11:00')}`,
+      `DTSTART:${formatLocalDateTimeToUtcIcs(d, ex.startTime || '09:00')}`,
+      `DTEND:${formatLocalDateTimeToUtcIcs(d, ex.endTime || '11:00')}`,
       `SUMMARY:${escapeIcs(`Exam: ${ex.name}`)}`,
       ...(ex.room ? [`LOCATION:${escapeIcs(ex.room)}`] : []),
       ...(ex.description ? [`DESCRIPTION:${escapeIcs(ex.description)}`] : []),
@@ -115,8 +117,8 @@ export function downloadStudyPlannerIcs(params: {
       'BEGIN:VEVENT',
       `UID:evt-${ev.id}@studyplanner`,
       `DTSTAMP:${dtStamp}`,
-      `DTSTART;TZID=${tz}:${formatIcsDateTime(d, st)}`,
-      `DTEND;TZID=${tz}:${formatIcsDateTime(ed, et)}`,
+      `DTSTART:${formatLocalDateTimeToUtcIcs(d, st)}`,
+      `DTEND:${formatLocalDateTimeToUtcIcs(ed, et)}`,
       `SUMMARY:${escapeIcs(ev.title)}`,
       ...(ev.location ? [`LOCATION:${escapeIcs(ev.location)}`] : []),
       ...(ev.description ? [`DESCRIPTION:${escapeIcs(ev.description)}`] : []),
@@ -124,7 +126,7 @@ export function downloadStudyPlannerIcs(params: {
     );
   }
 
-  // Weekly Classes (anchored to exact weekday + TZID)
+  // Weekly Classes (anchored to exact weekday + exact UTC conversion)
   const dayMap: Record<number, string> = { 0: 'SU', 1: 'MO', 2: 'TU', 3: 'WE', 4: 'TH', 5: 'FR', 6: 'SA' };
   for (const c of params.courses) {
     if (c.isArchived) continue;
@@ -136,8 +138,8 @@ export function downloadStudyPlannerIcs(params: {
         'BEGIN:VEVENT',
         `UID:class-${c.id}-${idx}@studyplanner`,
         `DTSTAMP:${dtStamp}`,
-        `DTSTART;TZID=${tz}:${formatIcsDateTime(firstDayStr, slot.startTime || '09:00')}`,
-        `DTEND;TZID=${tz}:${formatIcsDateTime(firstDayStr, slot.endTime || '10:00')}`,
+        `DTSTART:${formatLocalDateTimeToUtcIcs(firstDayStr, slot.startTime || '09:00')}`,
+        `DTEND:${formatLocalDateTimeToUtcIcs(firstDayStr, slot.endTime || '10:00')}`,
         `RRULE:FREQ=WEEKLY;BYDAY=${byDay}`,
         `SUMMARY:${escapeIcs(`${c.code}: ${c.name}`)}`,
         ...(slot.location || c.location ? [`LOCATION:${escapeIcs(slot.location || c.location || '')}`] : []),
