@@ -26,6 +26,11 @@ import {
   generateAdaptiveWeeklyBlocks,
   findMissedStudyEvents
 } from '../../../services/timeBlockingService';
+import {
+  downloadStudyPlannerIcs,
+  getGoogleCalendarSubscribeUrl,
+  getLiveCalendarFeedUrl
+} from '../../../services/calendarExportService';
 
 interface UnifiedCalendarItem {
   id: string;
@@ -51,6 +56,7 @@ interface UnifiedCalendarItem {
 
 export const CalendarView: React.FC = () => {
   const {
+    user,
     events,
     assignments,
     exams,
@@ -60,9 +66,12 @@ export const CalendarView: React.FC = () => {
     deleteEvent,
     isClassSuspendedOnDate,
     openQuickCreate,
-    syncIntegration,
     setActiveView
   } = useApp();
+
+  const [isCalendarSyncModalOpen, setIsCalendarSyncModalOpen] = useState(false);
+  const [copiedFeedUrl, setCopiedFeedUrl] = useState(false);
+  const liveFeedUrl = getLiveCalendarFeedUrl(user?.id);
 
   const [calendarMode, setCalendarMode] = useState<'month' | 'week' | 'agenda'>('month');
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -426,11 +435,12 @@ export const CalendarView: React.FC = () => {
           </div>
 
           <button
-            onClick={() => syncIntegration('google')}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-            title="Sync external calendars"
+            onClick={() => setIsCalendarSyncModalOpen(true)}
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 transition-colors"
+            title="Sync to Google Calendar & Samsung Calendar"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <ExternalLink className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>Sync Google / Samsung</span>
           </button>
 
           <button
@@ -1156,6 +1166,98 @@ export const CalendarView: React.FC = () => {
                   Schedule {proposedBlocks.filter(b => b.selected).length} Blocks to Calendar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Google Calendar & Samsung Calendar Sync Modal */}
+      {isCalendarSyncModalOpen && (
+        <div
+          onClick={() => setIsCalendarSyncModalOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-5 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Sync to Google Calendar &amp; Samsung Calendar
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Includes weekly classes, upcoming exams, assignment deadlines, and study events.
+                </p>
+              </div>
+              <button type="button" onClick={() => setIsCalendarSyncModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Option 1: Live Auto-Sync Feed (Google Calendar + Samsung Calendar via Google account) */}
+            <div className="space-y-2.5">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                1. Live Auto-Sync (Google Calendar → automatically appears in Samsung Calendar)
+              </div>
+              {liveFeedUrl ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={liveFeedUrl}
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(liveFeedUrl);
+                        setCopiedFeedUrl(true);
+                        setTimeout(() => setCopiedFeedUrl(false), 2500);
+                      }}
+                      className="px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold shrink-0"
+                    >
+                      {copiedFeedUrl ? 'Copied ✓' : 'Copy Link'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={getGoogleCalendarSubscribeUrl(liveFeedUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Subscribe in Google Calendar</span>
+                    </a>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    On your Samsung phone: open <strong>Samsung Calendar → Menu (≡) → Manage calendars → Google</strong> and turn on <strong>StudyPlanner Schedule</strong>. Any new exam or class will sync automatically!
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] text-slate-500">Sign in to your account to generate your personal live calendar link.</p>
+              )}
+            </div>
+
+            <div className="h-px bg-slate-200 dark:bg-slate-800" />
+
+            {/* Option 2: Direct 1-Tap .ics Download for Samsung Calendar */}
+            <div className="space-y-2">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                2. Instant 1-Tap File Import (Samsung Calendar / Apple Calendar / Outlook)
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Download your schedule as a standard <code>.ics</code> file and tap it on your Samsung phone to import directly into Samsung Calendar right away.
+              </p>
+              <button
+                type="button"
+                onClick={() => downloadStudyPlannerIcs({ courses, exams, assignments, events })}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-semibold"
+              >
+                Download .ics Calendar File
+              </button>
             </div>
           </div>
         </div>

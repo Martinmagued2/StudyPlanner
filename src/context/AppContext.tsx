@@ -168,6 +168,7 @@ export type ActiveView =
 interface AppContextType {
   // User & Auth
   user: UserAccount | null;
+  updateUserProfile: (updates: Partial<Pick<UserAccount, 'name' | 'email' | 'avatarUrl'>>) => void;
   registeredAccounts: StoredAccountRecord[];
   switchAccount: (userId: string) => Promise<boolean>;
   deleteAccount: (userId: string) => void;
@@ -866,16 +867,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dbLoadNotificationPreferences(user.id).then(remotePrefs => {
         if (remotePrefs) {
           setNotificationPreferences(prev => ({ ...remotePrefs, lastAppOpenAt: nowIso }));
-          dbSaveNotificationPreferences(user.id, { ...remotePrefs, lastAppOpenAt: nowIso }).catch(() => {});
+          dbSaveNotificationPreferences(user.id, { ...remotePrefs, lastAppOpenAt: nowIso }).catch(() => { });
         } else if (user.email) {
           dbSaveNotificationPreferences(user.id, {
             ...notificationPreferences,
             email: notificationPreferences.email || user.email,
             lastAppOpenAt: nowIso
-          }).catch(() => {});
+          }).catch(() => { });
         }
-      }).catch(() => {});
-      refreshEmailNotificationLogs().catch(() => {});
+      }).catch(() => { });
+      refreshEmailNotificationLogs().catch(() => { });
     }
   }, [user?.id]);
 
@@ -922,7 +923,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const key = getGeminiApiKey();
     if (key && key.trim().length >= 10) {
-      refreshAvailableGeminiModels(key).catch(() => {});
+      refreshAvailableGeminiModels(key).catch(() => { });
     }
   }, [refreshAvailableGeminiModels]);
 
@@ -1480,7 +1481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUser(loggedInUser);
       localStorage.setItem('nook_current_user', JSON.stringify(loggedInUser));
       if (isSupabaseConfigured()) {
-        dbSaveProfile(loggedInUser, matchedLocal.passwordHash).catch(() => {});
+        dbSaveProfile(loggedInUser, matchedLocal.passwordHash).catch(() => { });
       }
       return { success: true };
     }
@@ -1551,7 +1552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setUser(loggedInUser);
           localStorage.setItem('nook_current_user', JSON.stringify(loggedInUser));
           // Backfill passwordHash into workspaces metadata safely (never overwriting courses/notes)
-          dbSaveProfile(loggedInUser, inputHash).catch(() => {});
+          dbSaveProfile(loggedInUser, inputHash).catch(() => { });
           return { success: true };
         }
 
@@ -1579,7 +1580,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               hydrateUserIsolatedWorkspace(canonicalId, false);
               setUser(loggedInUser);
               localStorage.setItem('nook_current_user', JSON.stringify(loggedInUser));
-              dbSaveProfile(loggedInUser, inputHash).catch(() => {});
+              dbSaveProfile(loggedInUser, inputHash).catch(() => { });
               return { success: true };
             }
           } catch { }
@@ -1639,7 +1640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUser(newUser);
     localStorage.setItem('nook_current_user', JSON.stringify(newUser));
     if (isSupabaseConfigured()) {
-      dbSaveProfile(newUser).catch(() => {});
+      dbSaveProfile(newUser).catch(() => { });
     }
   };
 
@@ -1689,6 +1690,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hydrateUserIsolatedWorkspace(demoUserId, true);
     setUser(freshUser);
     localStorage.setItem('nook_current_user', JSON.stringify(freshUser));
+  };
+
+  const updateUserProfile = (updates: Partial<Pick<UserAccount, 'name' | 'email' | 'avatarUrl'>>) => {
+    setUser(prev => {
+      if (!prev) return prev;
+      const next: UserAccount = { ...prev, ...updates };
+      try {
+        localStorage.setItem('nook_current_user', JSON.stringify(next));
+        const accounts = getRegisteredAccounts();
+        const updatedAccounts = accounts.map(a =>
+          a.id === next.id
+            ? {
+                ...a,
+                name: next.name,
+                email: next.email,
+                avatarUrl: next.avatarUrl || a.avatarUrl
+              }
+            : a
+        );
+        saveRegisteredAccounts(updatedAccounts);
+        setRegisteredAccounts(updatedAccounts);
+      } catch { }
+      if (isSupabaseConfigured()) {
+        dbSaveProfile({
+          ...next,
+          username: next.username || next.email.split('@')[0],
+          avatarUrl: next.avatarUrl || '',
+          createdAt: next.createdAt || new Date().toISOString()
+        }).catch(() => {});
+      }
+      return next;
+    });
   };
 
   const switchAccount = async (targetUserId: string): Promise<boolean> => {
@@ -1900,7 +1933,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
       };
       setTasks(prev => [newTask, ...prev]);
       if (user) {
-        dbSaveTask(user.id, newTask).catch(() => {});
+        dbSaveTask(user.id, newTask).catch(() => { });
       }
 
       return {
@@ -2116,7 +2149,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
     setNoteFolders(prev => prev.filter(f => !subfolderIds.has(f.id)));
     if (user && isSupabaseConfigured()) {
       subfolderIds.forEach(fid => {
-        dbDeleteNoteFolder(user.id, fid).catch(() => {});
+        dbDeleteNoteFolder(user.id, fid).catch(() => { });
       });
     }
   };
@@ -4792,10 +4825,10 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
   // Background poll for GitHub notifications & webhook deliveries when connected
   useEffect(() => {
     if (!getGitHubToken()) return;
-    syncGitHubNotificationsNow().catch(() => {});
+    syncGitHubNotificationsNow().catch(() => { });
     const interval = setInterval(() => {
       if (getGitHubToken()) {
-        syncGitHubNotificationsNow().catch(() => {});
+        syncGitHubNotificationsNow().catch(() => { });
       }
     }, 120000);
     return () => clearInterval(interval);
@@ -4807,7 +4840,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
     if (id.startsWith('gh_notif_')) {
       const threadId = id.replace(/^gh_notif_/, '');
       if (threadId && getGitHubToken()) {
-        markGitHubNotificationRead(threadId).catch(() => {});
+        markGitHubNotificationRead(threadId).catch(() => { });
       }
     }
   };
@@ -5394,6 +5427,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
     <AppContext.Provider
       value={{
         user,
+        updateUserProfile,
         registeredAccounts,
         switchAccount,
         deleteAccount,

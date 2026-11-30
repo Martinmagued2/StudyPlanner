@@ -60,15 +60,23 @@ export const ExamsView: React.FC = () => {
   const [savedCramToast, setSavedCramToast] = useState<string | null>(null);
 
   const [examFilter, setExamFilter] = useState<'all' | 'midterm' | 'final' | 'quiz'>('all');
-  const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id || '');
+  const [showPastExams, setShowPastExams] = useState(false);
+  const todayExamKey = new Date().toISOString().slice(0, 10);
+  const upcomingOnlyExams = exams
+    .filter(e => (e.date || '').slice(0, 10) >= todayExamKey)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const pastExamsCount = exams.length - upcomingOnlyExams.length;
+  const visibleExamsBase = showPastExams ? exams : upcomingOnlyExams;
 
-  const filteredExams = exams.filter(e => {
+  const [selectedExamId, setSelectedExamId] = useState<string>(upcomingOnlyExams[0]?.id || exams[0]?.id || '');
+
+  const filteredExams = visibleExamsBase.filter(e => {
     if (examFilter === 'all') return true;
     const type = e.examType || (e.name.toLowerCase().includes('midterm') ? 'midterm' : e.name.toLowerCase().includes('final') ? 'final' : 'final');
     return type === examFilter;
   });
 
-  const selectedExam = filteredExams.find(e => e.id === selectedExamId) || exams.find(e => e.id === selectedExamId) || filteredExams[0] || exams[0];
+  const selectedExam = filteredExams.find(e => e.id === selectedExamId) || visibleExamsBase.find(e => e.id === selectedExamId) || filteredExams[0] || visibleExamsBase[0];
 
   // Edit exam modal state
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
@@ -314,27 +322,39 @@ export const ExamsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs (past exams excluded by default) */}
       {exams.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {([
-            { id: 'all', label: `All Exams (${exams.length})` },
-            { id: 'midterm', label: `Midterms (${exams.filter(e => (e.examType || (e.name.toLowerCase().includes('midterm') ? 'midterm' : 'final')) === 'midterm').length})` },
-            { id: 'final', label: `Finals (${exams.filter(e => (e.examType || (e.name.toLowerCase().includes('midterm') ? 'midterm' : 'final')) === 'final').length})` },
-            { id: 'quiz', label: 'Quizzes & Practicals' }
-          ] as const).map(tab => (
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {([
+              { id: 'all', label: `All Exams (${visibleExamsBase.length})` },
+              { id: 'midterm', label: `Midterms (${visibleExamsBase.filter(e => (e.examType || (e.name.toLowerCase().includes('midterm') ? 'midterm' : 'final')) === 'midterm').length})` },
+              { id: 'final', label: `Finals (${visibleExamsBase.filter(e => (e.examType || (e.name.toLowerCase().includes('midterm') ? 'midterm' : 'final')) === 'final').length})` },
+              { id: 'quiz', label: `Quizzes & Practicals (${visibleExamsBase.filter(e => e.examType === 'quiz').length})` }
+            ] as const).map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setExamFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  examFilter === tab.id
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {pastExamsCount > 0 && (
             <button
-              key={tab.id}
-              onClick={() => setExamFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                examFilter === tab.id
-                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:bg-slate-50'
-              }`}
+              type="button"
+              onClick={() => setShowPastExams(p => !p)}
+              className="text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
             >
-              {tab.label}
+              {showPastExams ? 'Hide past exams' : `Show past exams (${pastExamsCount})`}
             </button>
-          ))}
+          )}
         </div>
       )}
 

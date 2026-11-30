@@ -43,6 +43,7 @@ import {
 export const TodayDashboard: React.FC = () => {
   const {
     user,
+    updateUserProfile,
     courses,
     tasks,
     assignments,
@@ -103,7 +104,9 @@ export const TodayDashboard: React.FC = () => {
   const targetDateObj = new Date(`${selectedDateStr}T12:00:00`);
   const isSelectedToday = selectedDateStr === todayStr;
   const dueFlashcards = flashcards.filter(f => f.dueDate <= todayStr);
-  const upcomingExams = exams;
+  const upcomingExams = exams
+    .filter(e => (e.date || '').slice(0, 10) >= todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   // Academic Radar: Impending Deadlines & Exam Alert calculations
   const todayMidnight = new Date(targetDateObj);
@@ -183,9 +186,14 @@ export const TodayDashboard: React.FC = () => {
     ? { status: 'none' as const, classItem: null, badgeLabel: '', subLabel: '', countdownText: '', isToday: isSelectedToday }
     : liveSchedule.activeOrNextClass;
 
-  // Dynamic personalized headline message
+  // Accurate time-of-day greeting (05:00-11:59 morning, 12:00-16:59 afternoon, 17:00-04:59 evening)
   const hourNow = new Date().getHours();
-  const timeGreeting = hourNow < 12 ? 'Good morning' : hourNow < 17 ? 'Good afternoon' : 'Good evening';
+  const timeGreeting =
+    hourNow >= 5 && hourNow < 12
+      ? 'Good morning'
+      : hourNow >= 12 && hourNow < 17
+        ? 'Good afternoon'
+        : 'Good evening';
   const dynamicHeadline = (() => {
     if (courses.length === 0) {
       return 'Your workspace is brand new and ready for your courses.';
@@ -250,6 +258,48 @@ export const TodayDashboard: React.FC = () => {
   // Daily Review stats
   const completedTasksCount = tasks.filter(t => t.completed).length;
 
+  const avatarInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 200;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        updateUserProfile({ avatarUrl: dataUrl });
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const nextAssessments = upcomingExams.slice(0, 4).map(ex => {
+    const exDate = new Date(`${ex.date.slice(0, 10)}T12:00:00`);
+    const exMid = new Date(exDate);
+    exMid.setHours(0, 0, 0, 0);
+    const diffDays = Math.round((exMid.getTime() - todayMidnight.getTime()) / 86400000);
+    const course = courses.find(c => c.id === ex.courseId);
+    return {
+      ...ex,
+      diffDays,
+      courseCode: course?.code || 'Exam',
+      courseColor: course?.color || '#d97706'
+    };
+  });
+
   const userInitials = (user?.name || 'Student')
     .split(/\s+/)
     .filter(Boolean)
@@ -268,21 +318,30 @@ export const TodayDashboard: React.FC = () => {
       {/* Daily Arabic Bible Verse & Calm Motivation Sanctuary */}
       <DailySanctuaryHeader date={targetDateObj} />
 
-      {/* Editorial Greeting with Personal Avatar (zero repeated nav buttons) */}
+      {/* Editorial Greeting with Personal Uploadable Avatar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
         <div className="flex items-center gap-4">
-          {/* Personal Avatar */}
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleAvatarFileChange}
+            className="hidden"
+          />
           <button
             type="button"
-            onClick={() => setActiveView('settings')}
-            className="relative w-12 h-12 rounded-full overflow-hidden shrink-0 ring-1 ring-slate-200 dark:ring-slate-700 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center font-semibold text-sm hover:opacity-90 transition-opacity"
-            title="Profile & Settings"
+            onClick={() => avatarInputRef.current?.click()}
+            className="group relative w-14 h-14 rounded-full overflow-hidden shrink-0 ring-1 ring-slate-200 dark:ring-slate-700 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center font-semibold text-sm transition-opacity"
+            title="Click to upload your own avatar photo"
           >
             {user?.avatarUrl ? (
               <img src={user.avatarUrl} alt={user.name || 'Avatar'} className="w-full h-full object-cover" />
             ) : (
               <span>{userInitials}</span>
             )}
+            <span className="absolute inset-0 bg-slate-950/55 text-white text-[9px] font-medium opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+              Change
+            </span>
           </button>
 
           <div className="space-y-0.5">
@@ -367,6 +426,77 @@ export const TodayDashboard: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Coming Up Next: Upcoming Exams & Quizzes (past exams excluded) */}
+      {nextAssessments.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[11px] uppercase tracking-wider font-medium text-slate-400 dark:text-slate-500">
+              Coming Up Next · Exams &amp; Quizzes
+            </h2>
+            <button
+              type="button"
+              onClick={() => setActiveView('exams')}
+              className="text-[11px] text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
+            >
+              View all ({upcomingExams.length}) →
+            </button>
+          </div>
+          <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70 border-y border-slate-200/70 dark:border-slate-800/70">
+            {nextAssessments.map(ex => {
+              const countdown =
+                ex.diffDays === 0
+                  ? 'Today'
+                  : ex.diffDays === 1
+                    ? 'Tomorrow'
+                    : `In ${ex.diffDays} days`;
+              const typeTag = ex.examType === 'quiz' ? 'Quiz' : ex.examType === 'midterm' ? 'Midterm' : 'Exam';
+              return (
+                <div
+                  key={ex.id}
+                  onClick={() => setActiveView('exams')}
+                  className="py-3 flex items-center justify-between gap-4 cursor-pointer group hover:bg-slate-50/70 dark:hover:bg-slate-900/40 px-2 -mx-2 rounded-lg transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: ex.courseColor }}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {ex.name}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          {ex.courseCode} · {typeTag}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                        {new Date(`${ex.date.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, {
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric'
+                        })}
+                        {ex.startTime ? ` · ${ex.startTime}` : ''}
+                        {ex.room ? ` · ${ex.room}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                      ex.diffDays <= 2
+                        ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {countdown}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Onboarding Guide Card when Workspace is Fresh / Empty */}
       {courses.length === 0 && (
