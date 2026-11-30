@@ -28,6 +28,7 @@ import {
 } from '../../../services/timeBlockingService';
 import {
   downloadStudyPlannerIcs,
+  getGoogleCalendarAddByUrlPage,
   getGoogleCalendarSubscribeUrl,
   getLiveCalendarFeedUrl
 } from '../../../services/calendarExportService';
@@ -1229,7 +1230,15 @@ export const CalendarView: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Subscribe in Google Calendar</span>
+                      <span>1-Click Subscribe in Google Calendar</span>
+                    </a>
+                    <a
+                      href={getGoogleCalendarAddByUrlPage()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                    >
+                      <span>Open Google “From URL” Page</span>
                     </a>
                   </div>
                   <p className="text-[11px] text-slate-500 leading-relaxed">

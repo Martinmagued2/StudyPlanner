@@ -24,7 +24,12 @@ export function getLiveCalendarFeedUrl(userId?: string): string {
 }
 
 export function getGoogleCalendarSubscribeUrl(feedUrl: string): string {
-  return `https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(feedUrl)}`;
+  const webcalUrl = feedUrl.replace(/^https?:\/\//i, 'webcal://');
+  return `https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(webcalUrl)}`;
+}
+
+export function getGoogleCalendarAddByUrlPage(): string {
+  return 'https://calendar.google.com/calendar/u/0/r/settings/addbyurl';
 }
 
 export function downloadStudyPlannerIcs(params: {
