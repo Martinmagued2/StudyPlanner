@@ -1,5 +1,83 @@
 import crypto from 'node:crypto';
 import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
+import { sendViaGmailSmtp } from '../_lib/gmailMailer.js';
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderGitHubEventEmail(params: {
+  title: string;
+  message: string;
+  repoFullName: string;
+  senderLogin: string;
+  eventType: string;
+  priority: string;
+  htmlUrl: string;
+  appUrl: string;
+  extraLines?: string[];
+}): { subject: string; html: string } {
+  const badgeColor =
+    params.priority === 'urgent'
+      ? '#dc2626'
+      : params.priority === 'high'
+        ? '#2563eb'
+        : '#475569';
+  const badgeLabel =
+    params.priority === 'urgent'
+      ? 'URGENT'
+      : params.priority === 'high'
+        ? 'IMPORTANT'
+        : 'UPDATE';
+
+  const extraHtml =
+    params.extraLines && params.extraLines.length > 0
+      ? `<ul style="margin:14px 0 0;padding-left:18px;color:#334155;font-size:13px;line-height:1.6;">
+          ${params.extraLines.map(l => `<li>${escapeHtml(l)}</li>`).join('')}
+        </ul>`
+      : '';
+
+  const html = `
+  <div style="font-family:Inter,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;background:#f8fafc;padding:28px 16px;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px 28px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${badgeColor};color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.04em;">
+          ${badgeLabel} · GITHUB
+        </span>
+        <span style="font-size:12px;color:#64748b;font-family:monospace;">
+          ${escapeHtml(params.repoFullName || 'Repository')}
+        </span>
+      </div>
+      <h2 style="margin:0 0 10px;font-size:18px;color:#0f172a;line-height:1.35;">
+        ${escapeHtml(params.title)}
+      </h2>
+      <p style="margin:0;font-size:14px;color:#334155;line-height:1.6;">
+        ${escapeHtml(params.message)}
+      </p>
+      ${extraHtml}
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid #f1f5f9;">
+        ${
+          params.htmlUrl
+            ? `<a href="${escapeHtml(params.htmlUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;margin-right:8px;">Open on GitHub →</a>`
+            : ''
+        }
+        <a href="${escapeHtml(params.appUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#f1f5f9;color:#0f172a;text-decoration:none;font-size:13px;font-weight:600;">Open StudyPlanner</a>
+      </div>
+      <p style="margin:18px 0 0;font-size:11px;color:#94a3b8;">
+        Triggered by @${escapeHtml(params.senderLogin)} · Event: ${escapeHtml(params.eventType)}
+      </p>
+    </div>
+  </div>`;
+
+  return {
+    subject: `[GitHub] ${params.title}`,
+    html
+  };
+}
 
 export const config = {
   api: {
@@ -130,6 +208,7 @@ export default async function handler(req: any, res: any) {
   let htmlUrl = String(payload.repository?.html_url || '');
   const targetLogins = new Set<string>();
 
+  let extraEmailLines: string[] = [];
   if (ghEvent === 'pull_request' && payload.pull_request) {
     const pr = payload.pull_request;
     prNumber = Number(pr.number) || null;
@@ -153,14 +232,24 @@ export default async function handler(req: any, res: any) {
       message = `@${senderLogin} pushed new commits to "${pr.title}".`;
     } else if (action === 'closed' && pr.merged) {
       category = 'pr_approved';
-      priority = 'medium';
+      priority = 'high';
       title = `PR Merged: ${repoFullName}#${pr.number}`;
       message = `"${pr.title}" was merged into ${pr.base?.ref} by @${senderLogin}.`;
-    } else if (action === 'opened' || action === 'reopened') {
+    } else if (action === 'closed') {
       category = 'general';
       priority = 'medium';
+      title = `PR Closed: ${repoFullName}#${pr.number}`;
+      message = `"${pr.title}" was closed without merging by @${senderLogin}.`;
+    } else if (action === 'opened' || action === 'reopened') {
+      category = 'general';
+      priority = 'high';
       title = `PR ${action === 'opened' ? 'Opened' : 'Reopened'}: ${repoFullName}#${pr.number}`;
-      message = `@${senderLogin} ${action} "${pr.title}".`;
+      message = `@${senderLogin} ${action} "${pr.title}" (${pr.head?.ref} → ${pr.base?.ref}).`;
+    } else {
+      category = 'general';
+      priority = 'medium';
+      title = `PR #${pr.number} ${action || 'updated'} (${repoFullName})`;
+      message = `@${senderLogin} updated "${pr.title}".`;
     }
   } else if (ghEvent === 'pull_request_review' && payload.review && payload.pull_request) {
     const pr = payload.pull_request;
@@ -222,13 +311,17 @@ export default async function handler(req: any, res: any) {
     message = `"${issue.title}" — ${action || 'status updated'} by @${senderLogin}.`;
   } else if (ghEvent === 'push') {
     const branch = String(payload.ref || '').replace('refs/heads/', '');
-    const count = Array.isArray(payload.commits) ? payload.commits.length : 0;
+    const commitsArr = Array.isArray(payload.commits) ? payload.commits : [];
+    const count = commitsArr.length;
     htmlUrl = String(payload.compare || htmlUrl);
     if (count > 0) {
       category = 'branch_update';
-      priority = ['main', 'master', 'production', 'develop'].includes(branch) ? 'high' : 'low';
+      priority = ['main', 'master', 'production', 'develop'].includes(branch) ? 'high' : 'medium';
       title = `${count} new commit(s) pushed to ${repoFullName}@${branch}`;
-      message = `@${senderLogin}: "${String(payload.head_commit?.message || '').split('\n')[0].slice(0, 100)}"`;
+      message = `@${senderLogin} pushed to ${branch}: "${String(payload.head_commit?.message || '').split('\n')[0].slice(0, 120)}"`;
+      extraEmailLines = commitsArr.slice(0, 6).map(
+        (c: any) => `${String(c.id || '').slice(0, 7)} — ${String(c.message || '').split('\n')[0]} (${c.author?.name || senderLogin})`
+      );
     }
   } else if (ghEvent === 'milestone' && payload.milestone) {
     const ms = payload.milestone;
@@ -237,6 +330,24 @@ export default async function handler(req: any, res: any) {
     priority = 'high';
     title = `Milestone ${action || 'Updated'}: ${ms.title} (${repoFullName})`;
     message = ms.due_on ? `Due ${String(ms.due_on).slice(0, 10)} • ${ms.open_issues} open / ${ms.closed_issues} closed` : `${ms.open_issues} open issues`;
+  } else if (ghEvent === 'create' || ghEvent === 'delete') {
+    const refType = String(payload.ref_type || 'branch');
+    const refName = String(payload.ref || '');
+    category = 'branch_update';
+    priority = 'medium';
+    title = `${refType} ${ghEvent === 'create' ? 'Created' : 'Deleted'}: ${refName} (${repoFullName})`;
+    message = `@${senderLogin} ${ghEvent === 'create' ? 'created' : 'deleted'} ${refType} "${refName}" in ${repoFullName}.`;
+  } else if (ghEvent === 'release' && payload.release) {
+    htmlUrl = String(payload.release.html_url || htmlUrl);
+    category = 'general';
+    priority = 'high';
+    title = `Release ${action || 'Published'}: ${payload.release.tag_name || payload.release.name} (${repoFullName})`;
+    message = `@${senderLogin} ${action || 'published'} release "${payload.release.name || payload.release.tag_name}".`;
+  } else if (repoFullName) {
+    category = 'general';
+    priority = 'medium';
+    title = `GitHub ${ghEvent.replace(/_/g, ' ')}${action ? ` (${action})` : ''} in ${repoFullName}`;
+    message = `@${senderLogin} triggered a ${ghEvent} update on ${repoFullName}.`;
   }
 
   if (!title) {
@@ -265,9 +376,46 @@ export default async function handler(req: any, res: any) {
   };
 
   const inserted = await sbInsert('github_webhook_events', record).catch(() => false);
-  if (!inserted) {
-    return res.status(502).json({ ok: false, recorded: false, id: deliveryId, error: 'Failed to persist webhook event' });
+
+  // Send instant email alert for every GitHub repository / PR / push / review action
+  const recipientEmail = (process.env.GITHUB_ALERT_EMAIL || process.env.GMAIL_USER || '').trim();
+  let emailSent = false;
+  let emailError: string | undefined;
+  if (recipientEmail) {
+    const appUrl =
+      process.env.APP_BASE_URL ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'https://study-planner-brown-one.vercel.app');
+    const rendered = renderGitHubEventEmail({
+      title,
+      message,
+      repoFullName,
+      senderLogin,
+      eventType: action ? `${ghEvent}.${action}` : ghEvent,
+      priority,
+      htmlUrl,
+      appUrl,
+      extraLines: extraEmailLines
+    });
+    const mailRes = await sendViaGmailSmtp(recipientEmail, rendered.subject, rendered.html);
+    emailSent = mailRes.ok;
+    emailError = mailRes.error;
   }
 
-  return res.status(200).json({ ok: true, recorded: true, id: deliveryId, category });
+  if (!inserted && !emailSent) {
+    return res.status(502).json({
+      ok: false,
+      recorded: false,
+      emailed: false,
+      id: deliveryId,
+      error: emailError || 'Failed to persist webhook event or send email'
+    });
+  }
+
+  return res.status(200).json({
+    ok: true,
+    recorded: Boolean(inserted),
+    emailed: emailSent,
+    id: deliveryId,
+    category
+  });
 }
