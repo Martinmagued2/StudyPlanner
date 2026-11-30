@@ -116,15 +116,22 @@ export default async function handler(req: any, res: any) {
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 
   try {
+    const errors: string[] = [];
+    const safeSelect = <T = any>(table: string, q: string) =>
+      sbSelect<T>(table, q).catch((e: any) => {
+        errors.push(`${table}: ${e?.message || 'error'}`);
+        return [] as T[];
+      });
+
     const fetchForUser = async (uid: string) => {
       const uidEnc = encodeURIComponent(uid);
       return Promise.all([
-        sbSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-        sbSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-        sbSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-        sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-        sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => []),
-        sbSelect<any>('workspaces', `user_id=eq.${uidEnc}&select=data`).catch(() => [])
+        safeSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`),
+        safeSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`),
+        safeSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`),
+        safeSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`),
+        safeSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`),
+        safeSelect<any>('workspaces', `user_id=eq.${uidEnc}&select=data`)
       ]);
     };
 
@@ -132,18 +139,42 @@ export default async function handler(req: any, res: any) {
       ? await fetchForUser(userId)
       : [[], [], [], [], [], []];
 
-    // If userId returned 0 rows, try resolving canonical cloud profile ID via email
-    if (
+    const isEmptyResult = () =>
       coursesTbl.length === 0 &&
       examsTbl.length === 0 &&
       assignmentsTbl.length === 0 &&
       eventsTbl.length === 0 &&
-      workspaces.length === 0 &&
-      emailParam
-    ) {
-      const profiles = await sbSelect<any>('profiles', `email=ilike.${encodeURIComponent(emailParam)}&select=id`).catch(() => []);
+      workspaces.length === 0;
+
+    // Fallback 1: resolve canonical cloud profile ID via email
+    if (isEmptyResult() && emailParam) {
+      const profiles = await safeSelect<any>('profiles', `email=ilike.${encodeURIComponent(emailParam)}&select=id`);
       if (profiles?.[0]?.id && profiles[0].id !== userId) {
         userId = String(profiles[0].id);
+        [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = await fetchForUser(userId);
+      }
+    }
+
+    // Fallback 2: inspect courses/workspaces to match by email or single-owner Supabase project
+    let detectedUserIds: string[] = [];
+    if (isEmptyResult()) {
+      const [allWs, allCourseOwners] = await Promise.all([
+        safeSelect<any>('workspaces', 'select=user_id,data&limit=10'),
+        safeSelect<any>('courses', 'select=user_id&limit=20')
+      ]);
+      const idSet = new Set<string>();
+      for (const w of allWs) if (w?.user_id) idSet.add(String(w.user_id));
+      for (const c of allCourseOwners) if (c?.user_id) idSet.add(String(c.user_id));
+      detectedUserIds = Array.from(idSet);
+
+      // Match workspace whose embedded user email matches emailParam, or if there's only 1 non-demo user
+      const nonDemoIds = detectedUserIds.filter(id => id !== 'demo');
+      const matchedWs = allWs.find(
+        w => emailParam && String(w?.data?.user?.email || '').toLowerCase() === emailParam
+      );
+      const fallbackId = matchedWs?.user_id || (nonDemoIds.length === 1 ? nonDemoIds[0] : '');
+      if (fallbackId && fallbackId !== userId) {
+        userId = String(fallbackId);
         [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = await fetchForUser(userId);
       }
     }
@@ -159,6 +190,8 @@ export default async function handler(req: any, res: any) {
         ok: true,
         supabaseConfigured: Boolean(sbCfg),
         resolvedUserId: userId,
+        detectedUserIds,
+        errors,
         counts: {
           courses: courses.length,
           exams: exams.length,
