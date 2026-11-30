@@ -1,40 +1,22 @@
 import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
 import { sendViaGmailSmtp } from '../_lib/gmailMailer.js';
+import { GitHubEmailPayload, renderClearGitHubEmail } from '../_lib/githubEmailRenderer.js';
 
 /**
  * Webhook-Free GitHub Activity Email Poller (works on ALL repos you can read, even without Admin/Webhook access!)
  * Triggered via cron-job.org every 5-15 minutes:
  *   GET /api/cron/github-alerts?secret=YOUR_CRON_SECRET
- *
- * Requires in Vercel Environment Variables:
- *   - CRON_SECRET
- *   - GITHUB_TOKEN (Personal Access Token with scopes: repo, read:org, notifications, read:user)
- *   - GMAIL_USER & GMAIL_APP_PASSWORD (and optional GITHUB_ALERT_EMAIL)
  */
 
-function escapeHtml(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-interface AlertEvent {
+interface AlertEvent extends Omit<GitHubEmailPayload, 'appUrl'> {
   uid: string;
-  repo: string;
-  title: string;
-  message: string;
-  priority: 'urgent' | 'high' | 'medium';
-  actor: string;
-  url: string;
   createdAt: string;
-  extraLines?: string[];
 }
 
-async function ghGet<T = any>(path: string, token: string): Promise<T | null> {
+async function ghGet<T = any>(pathOrUrl: string, token: string): Promise<T | null> {
   try {
-    const resp = await fetch(`https://api.github.com${path}`, {
+    const url = pathOrUrl.startsWith('http') ? pathOrUrl : `https://api.github.com${pathOrUrl}`;
+    const resp = await fetch(url, {
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
@@ -46,55 +28,6 @@ async function ghGet<T = any>(path: string, token: string): Promise<T | null> {
   } catch {
     return null;
   }
-}
-
-function renderAlertEmail(ev: AlertEvent, appUrl: string): { subject: string; html: string } {
-  const badgeColor =
-    ev.priority === 'urgent' ? '#dc2626' : ev.priority === 'high' ? '#2563eb' : '#475569';
-  const badgeLabel =
-    ev.priority === 'urgent' ? 'URGENT' : ev.priority === 'high' ? 'IMPORTANT' : 'UPDATE';
-
-  const extraHtml =
-    ev.extraLines && ev.extraLines.length > 0
-      ? `<ul style="margin:12px 0 0;padding-left:18px;color:#334155;font-size:13px;line-height:1.6;">
-          ${ev.extraLines.map(l => `<li>${escapeHtml(l)}</li>`).join('')}
-        </ul>`
-      : '';
-
-  return {
-    subject: `[GitHub] ${ev.title}`,
-    html: `
-    <div style="font-family:Inter,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;background:#f8fafc;padding:28px 16px;">
-      <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px 28px;">
-        <div style="margin-bottom:14px;">
-          <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${badgeColor};color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.04em;">
-            ${badgeLabel} · GITHUB
-          </span>
-          <span style="margin-left:10px;font-size:12px;color:#64748b;font-family:monospace;">
-            ${escapeHtml(ev.repo)}
-          </span>
-        </div>
-        <h2 style="margin:0 0 10px;font-size:18px;color:#0f172a;line-height:1.35;">
-          ${escapeHtml(ev.title)}
-        </h2>
-        <p style="margin:0;font-size:14px;color:#334155;line-height:1.6;">
-          ${escapeHtml(ev.message)}
-        </p>
-        ${extraHtml}
-        <div style="margin-top:20px;padding-top:16px;border-top:1px solid #f1f5f9;">
-          ${
-            ev.url
-              ? `<a href="${escapeHtml(ev.url)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;margin-right:8px;">Open on GitHub →</a>`
-              : ''
-          }
-          <a href="${escapeHtml(appUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#f1f5f9;color:#0f172a;text-decoration:none;font-size:13px;font-weight:600;">Open StudyPlanner</a>
-        </div>
-        <p style="margin:18px 0 0;font-size:11px;color:#94a3b8;">
-          Actor: @${escapeHtml(ev.actor)} · ${escapeHtml(new Date(ev.createdAt).toUTCString())}
-        </p>
-      </div>
-    </div>`
-  };
 }
 
 export default async function handler(req: any, res: any) {
@@ -124,7 +57,6 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  // Only consider events from the last N minutes (default 60m) so first run never spams old history
   const lookbackMinutes = Math.min(1440, Math.max(5, Number(req.query?.minutes || 60) || 60));
   const cutoffMs = Date.now() - lookbackMinutes * 60 * 1000;
   const appUrl =
@@ -138,7 +70,6 @@ export default async function handler(req: any, res: any) {
     }
     const myLogin = String(me.login);
 
-    // Load previously emailed GitHub alert IDs for deduplication
     const existingLogs = await sbSelect<any>(
       'email_notification_logs',
       `notification_type=eq.github_activity&select=entity_id&order=sent_at.desc&limit=500`
@@ -147,7 +78,7 @@ export default async function handler(req: any, res: any) {
 
     const candidates: AlertEvent[] = [];
 
-    // 1. Open PR Review Requests assigned to me (across ALL repos)
+    // 1. Open PR Review Requests assigned to me
     const rrSearch = await ghGet<any>(
       `/search/issues?q=${encodeURIComponent('is:pr is:open review-requested:@me')}&sort=updated&order=desc&per_page=15`,
       ghToken
@@ -156,20 +87,27 @@ export default async function handler(req: any, res: any) {
       const updatedMs = new Date(item.updated_at || 0).getTime();
       if (updatedMs < cutoffMs) continue;
       const repo = String(item.repository_url || '').replace('https://api.github.com/repos/', '');
+      const author = item.user?.login || 'teammate';
       candidates.push({
         uid: `rr_${item.id}_${String(item.updated_at).slice(0, 16)}`,
-        repo,
-        title: `Review Requested: ${repo}#${item.number}`,
-        message: `@${item.user?.login || 'teammate'} requested your review on "${item.title}".`,
+        actionHeadline: 'Code Review Requested',
+        title: `${item.title}`,
+        summary: `@${author} explicitly requested your review on Pull Request #${item.number} in ${repo}.`,
+        whatToDo: 'Inspect the code diff, check CI status, and either Approve or Request Changes.',
+        repoFullName: repo,
+        prOrIssueRef: `PR #${item.number}`,
+        actorLogin: author,
         priority: 'urgent',
-        actor: item.user?.login || 'github',
-        url: item.html_url || `https://github.com/${repo}`,
+        htmlUrl: item.html_url || `https://github.com/${repo}`,
+        ctaLabel: 'Review Pull Request →',
+        bodyPreview: String(item.body || '').trim() || undefined,
+        timestampIso: item.updated_at,
         createdAt: item.updated_at
       });
     }
 
-    // 2. GitHub Notifications inbox (mentions, review comments, PR approvals, assignments)
-    const notifs = await ghGet<any[]>('/notifications?all=false&per_page=25', ghToken);
+    // 2. GitHub Notifications inbox (enriched with live subject details when available)
+    const notifs = await ghGet<any[]>('/notifications?all=false&per_page=20', ghToken);
     for (const n of notifs || []) {
       const updatedMs = new Date(n.updated_at || 0).getTime();
       if (updatedMs < cutoffMs) continue;
@@ -177,23 +115,79 @@ export default async function handler(req: any, res: any) {
       const reason = String(n.reason || 'update');
       const subjectUrl = String(n.subject?.url || '');
       const numMatch = subjectUrl.match(/\/(pulls|issues)\/(\d+)$/);
-      const webUrl = numMatch
-        ? `https://github.com/${repo}/${numMatch[1] === 'pulls' ? 'pull' : 'issues'}/${numMatch[2]}`
+      const isPr = numMatch?.[1] === 'pulls';
+      const itemNum = numMatch?.[2];
+      const webUrl = itemNum
+        ? `https://github.com/${repo}/${isPr ? 'pull' : 'issues'}/${itemNum}`
         : `https://github.com/${repo}`;
+
+      const detail = subjectUrl ? await ghGet<any>(subjectUrl, ghToken) : null;
+      const actor = detail?.user?.login || 'teammate';
+      const branchOrRef =
+        isPr && detail?.head?.ref && detail?.base?.ref
+          ? `${detail.head.ref} → ${detail.base.ref}`
+          : undefined;
+
+      const reasonLabelMap: Record<string, { headline: string; summary: string; whatToDo: string; priority: 'urgent' | 'high' | 'medium' }> = {
+        review_requested: {
+          headline: 'Code Review Requested',
+          summary: `@${actor} requested your review on ${isPr ? `PR #${itemNum}` : 'this item'} in ${repo}.`,
+          whatToDo: 'Open the Pull Request to review the changed files and submit your feedback.',
+          priority: 'urgent'
+        },
+        mention: {
+          headline: 'You Were Mentioned (@)',
+          summary: `Someone mentioned @${myLogin} in "${n.subject?.title || repo}".`,
+          whatToDo: 'Read the latest comment and reply if your input is needed.',
+          priority: 'high'
+        },
+        team_mention: {
+          headline: 'Your Team Was Mentioned',
+          summary: `Your team was mentioned in "${n.subject?.title || repo}".`,
+          whatToDo: 'Check the discussion to see if any action is required from you.',
+          priority: 'high'
+        },
+        assign: {
+          headline: 'Assigned To You',
+          summary: `You were assigned to ${isPr ? `PR #${itemNum}` : `Issue #${itemNum || ''}`} in ${repo}.`,
+          whatToDo: 'Review the requirements and track it in your StudyPlanner tasks.',
+          priority: 'high'
+        },
+        comment: {
+          headline: 'New Discussion Comment',
+          summary: `There is a new comment on "${n.subject?.title || repo}".`,
+          whatToDo: 'Open the thread to view the latest reply.',
+          priority: 'medium'
+        }
+      };
+
+      const meta = reasonLabelMap[reason] || {
+        headline: `GitHub Notification (${reason.replace(/_/g, ' ')})`,
+        summary: `New activity on "${n.subject?.title || repo}" in ${repo}.`,
+        whatToDo: 'Open on GitHub to inspect the latest changes.',
+        priority: 'medium' as const
+      };
 
       candidates.push({
         uid: `notif_${n.id}_${String(n.updated_at).slice(0, 16)}`,
-        repo,
-        title: `${reason.replace(/_/g, ' ').toUpperCase()}: ${n.subject?.title || repo}`,
-        message: `New ${reason.replace(/_/g, ' ')} activity in ${repo}: "${n.subject?.title || 'Update'}".`,
-        priority: reason === 'review_requested' ? 'urgent' : reason === 'mention' || reason === 'assign' ? 'high' : 'medium',
-        actor: 'github',
-        url: webUrl,
+        actionHeadline: meta.headline,
+        title: n.subject?.title || repo,
+        summary: meta.summary,
+        whatToDo: meta.whatToDo,
+        repoFullName: repo,
+        branchOrRef,
+        prOrIssueRef: itemNum ? `${isPr ? 'PR' : 'Issue'} #${itemNum}` : undefined,
+        actorLogin: actor,
+        priority: meta.priority,
+        htmlUrl: webUrl,
+        ctaLabel: isPr ? 'Open Pull Request →' : 'Open on GitHub →',
+        bodyPreview: String(detail?.body || '').trim() || undefined,
+        timestampIso: n.updated_at,
         createdAt: n.updated_at
       });
     }
 
-    // 3. Recent Pushes, Merges, PRs, Issues & Releases across ALL accessible repos (even without Admin/Webhooks!)
+    // 3. Recent Pushes, Merges, PRs, Issues & Releases across ALL accessible repos
     const repos = await ghGet<any[]>('/user/repos?sort=pushed&direction=desc&per_page=15', ghToken);
     const recentRepos = (repos || []).filter(r => new Date(r.pushed_at || r.updated_at || 0).getTime() >= cutoffMs).slice(0, 10);
 
@@ -209,69 +203,151 @@ export default async function handler(req: any, res: any) {
         const actor = String(ev.actor?.login || 'teammate');
         const p = ev.payload || {};
 
-        let title = '';
-        let message = '';
-        let priority: 'urgent' | 'high' | 'medium' = 'medium';
-        let url = `https://github.com/${repo}`;
-        let extraLines: string[] = [];
-
         if (ev.type === 'PushEvent') {
           const branch = String(p.ref || '').replace('refs/heads/', '');
-          const commits = Array.isArray(p.commits) ? p.commits : [];
-          title = `${commits.length || 1} commit(s) pushed to ${repo}@${branch}`;
-          message = `@${actor} pushed to ${branch} in ${repo}.`;
-          priority = ['main', 'master', 'production', 'develop'].includes(branch) ? 'high' : 'medium';
-          extraLines = commits.slice(0, 5).map((c: any) => `${String(c.sha || '').slice(0, 7)} — ${String(c.message || '').split('\n')[0]}`);
-          url = `https://github.com/${repo}/commits/${encodeURIComponent(branch)}`;
-        } else if (ev.type === 'PullRequestEvent' && p.pull_request) {
-          const pr = p.pull_request;
-          const act = p.action === 'closed' && pr.merged ? 'merged' : String(p.action || 'updated');
-          title = `PR #${pr.number} ${act}: ${pr.title}`;
-          message = `@${actor} ${act} PR #${pr.number} in ${repo} (${pr.head?.ref || ''} → ${pr.base?.ref || ''}).`;
-          priority = act === 'merged' || act === 'opened' ? 'high' : 'medium';
-          url = pr.html_url || url;
-        } else if (ev.type === 'PullRequestReviewEvent' && p.pull_request) {
-          const pr = p.pull_request;
-          const state = String(p.review?.state || 'reviewed').replace(/_/g, ' ');
-          title = `PR #${pr.number} ${state} (${repo})`;
-          message = `@${actor} submitted a review (${state}) on "${pr.title}".`;
-          priority = state.includes('changes') ? 'urgent' : 'high';
-          url = p.review?.html_url || pr.html_url || url;
-        } else if (ev.type === 'IssuesEvent' && p.issue) {
-          title = `Issue #${p.issue.number} ${p.action || 'updated'}: ${p.issue.title}`;
-          message = `@${actor} ${p.action || 'updated'} issue #${p.issue.number} in ${repo}.`;
-          url = p.issue.html_url || url;
-        } else if (ev.type === 'IssueCommentEvent' && p.issue) {
-          title = `New Comment on ${repo}#${p.issue.number}`;
-          message = `@${actor}: "${String(p.comment?.body || '').slice(0, 140)}"`;
-          url = p.comment?.html_url || p.issue.html_url || url;
-        } else if (ev.type === 'ReleaseEvent' && p.release) {
-          title = `New Release ${p.release.tag_name} in ${repo}`;
-          message = `@${actor} published ${p.release.name || p.release.tag_name}.`;
-          priority = 'high';
-          url = p.release.html_url || url;
-        } else if (ev.type === 'CreateEvent' || ev.type === 'DeleteEvent') {
-          title = `${p.ref_type || 'branch'} ${ev.type === 'CreateEvent' ? 'created' : 'deleted'}: ${p.ref || ''} (${repo})`;
-          message = `@${actor} ${ev.type === 'CreateEvent' ? 'created' : 'deleted'} ${p.ref_type || 'branch'} "${p.ref || ''}" in ${repo}.`;
-        }
-
-        if (title) {
+          const rawCommits = Array.isArray(p.commits) ? p.commits : [];
+          const count = rawCommits.length || 1;
           candidates.push({
             uid: `ev_${ev.id}`,
-            repo,
-            title,
-            message,
-            priority,
-            actor,
-            url,
-            createdAt: ev.created_at,
-            extraLines
+            actionHeadline: 'New Code Pushed',
+            title: `${count} commit${count === 1 ? '' : 's'} pushed to ${branch}`,
+            summary: `@${actor} pushed ${count} new commit${count === 1 ? '' : 's'} to the "${branch}" branch in ${repo}.`,
+            whatToDo: ['main', 'master', 'production', 'develop'].includes(branch)
+              ? `Pull the latest "${branch}" changes before starting new work.`
+              : `Check the commits below if you are collaborating on "${branch}".`,
+            repoFullName: repo,
+            branchOrRef: branch,
+            actorLogin: actor,
+            priority: ['main', 'master', 'production', 'develop'].includes(branch) ? 'high' : 'medium',
+            htmlUrl: `https://github.com/${repo}/commits/${encodeURIComponent(branch)}`,
+            ctaLabel: 'View Commits on GitHub →',
+            commits: rawCommits.map((c: any) => ({
+              sha: String(c.sha || ''),
+              message: String(c.message || '').split('\n')[0],
+              author: c.author?.name || actor
+            })),
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'PullRequestEvent' && p.pull_request) {
+          const pr = p.pull_request;
+          const isMerged = p.action === 'closed' && pr.merged;
+          const actLabel = isMerged ? 'Merged' : String(p.action || 'updated');
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: isMerged ? 'Pull Request Merged' : `Pull Request ${actLabel}`,
+            title: pr.title || `PR #${pr.number}`,
+            summary: isMerged
+              ? `@${actor} merged PR #${pr.number} ("${pr.title}") from "${pr.head?.ref || ''}" into "${pr.base?.ref || ''}".`
+              : `@${actor} ${actLabel.toLowerCase()} PR #${pr.number} in ${repo}.`,
+            whatToDo: isMerged
+              ? `Run git pull on "${pr.base?.ref || 'main'}" to get these merged changes.`
+              : 'Inspect the Pull Request details and changed files on GitHub.',
+            repoFullName: repo,
+            branchOrRef: pr.head?.ref && pr.base?.ref ? `${pr.head.ref} → ${pr.base.ref}` : undefined,
+            prOrIssueRef: `PR #${pr.number}`,
+            actorLogin: actor,
+            priority: isMerged || p.action === 'opened' ? 'high' : 'medium',
+            htmlUrl: pr.html_url || `https://github.com/${repo}`,
+            ctaLabel: 'Open Pull Request →',
+            bodyPreview: String(pr.body || '').trim() || undefined,
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'PullRequestReviewEvent' && p.pull_request) {
+          const pr = p.pull_request;
+          const state = String(p.review?.state || 'reviewed').toLowerCase();
+          const isChanges = state.includes('changes');
+          const isApproved = state === 'approved';
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: isApproved ? 'Pull Request Approved' : isChanges ? 'Changes Requested on PR' : 'New PR Review Submitted',
+            title: pr.title || `PR #${pr.number}`,
+            summary: `@${actor} submitted a review (${state.replace(/_/g, ' ')}) on PR #${pr.number} in ${repo}.`,
+            whatToDo: isChanges
+              ? 'Address the requested review feedback and push updated commits.'
+              : isApproved
+                ? 'Checks permitting, this PR is ready to be merged.'
+                : 'Read the review comments on GitHub.',
+            repoFullName: repo,
+            prOrIssueRef: `PR #${pr.number}`,
+            actorLogin: actor,
+            priority: isChanges ? 'urgent' : 'high',
+            htmlUrl: p.review?.html_url || pr.html_url || `https://github.com/${repo}`,
+            ctaLabel: 'View Review →',
+            bodyPreview: String(p.review?.body || '').trim() || undefined,
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'IssuesEvent' && p.issue) {
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: `Issue ${String(p.action || 'Updated')}`,
+            title: p.issue.title || `Issue #${p.issue.number}`,
+            summary: `@${actor} ${p.action || 'updated'} Issue #${p.issue.number} in ${repo}.`,
+            repoFullName: repo,
+            prOrIssueRef: `Issue #${p.issue.number}`,
+            actorLogin: actor,
+            priority: 'medium',
+            htmlUrl: p.issue.html_url || `https://github.com/${repo}`,
+            ctaLabel: 'Open Issue →',
+            bodyPreview: String(p.issue.body || '').trim() || undefined,
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'IssueCommentEvent' && p.issue) {
+          const isPr = Boolean(p.issue.pull_request);
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: isPr ? 'New Comment on Pull Request' : 'New Comment on Issue',
+            title: p.issue.title || `#${p.issue.number}`,
+            summary: `@${actor} posted a new comment on ${isPr ? 'PR' : 'Issue'} #${p.issue.number} in ${repo}.`,
+            repoFullName: repo,
+            prOrIssueRef: `${isPr ? 'PR' : 'Issue'} #${p.issue.number}`,
+            actorLogin: actor,
+            priority: 'medium',
+            htmlUrl: p.comment?.html_url || p.issue.html_url || `https://github.com/${repo}`,
+            ctaLabel: 'Read & Reply →',
+            bodyPreview: String(p.comment?.body || '').trim() || undefined,
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'ReleaseEvent' && p.release) {
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: 'New Release Published',
+            title: p.release.name || p.release.tag_name || 'Release',
+            summary: `@${actor} published release ${p.release.tag_name} in ${repo}.`,
+            repoFullName: repo,
+            branchOrRef: p.release.tag_name,
+            actorLogin: actor,
+            priority: 'high',
+            htmlUrl: p.release.html_url || `https://github.com/${repo}`,
+            ctaLabel: 'View Release Notes →',
+            bodyPreview: String(p.release.body || '').trim() || undefined,
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
+          });
+        } else if (ev.type === 'CreateEvent' || ev.type === 'DeleteEvent') {
+          const verb = ev.type === 'CreateEvent' ? 'Created' : 'Deleted';
+          candidates.push({
+            uid: `ev_${ev.id}`,
+            actionHeadline: `${String(p.ref_type || 'Branch')} ${verb}`,
+            title: `${p.ref || 'branch'} in ${repo}`,
+            summary: `@${actor} ${verb.toLowerCase()} ${p.ref_type || 'branch'} "${p.ref || ''}" in ${repo}.`,
+            repoFullName: repo,
+            branchOrRef: p.ref || undefined,
+            actorLogin: actor,
+            priority: 'low',
+            htmlUrl: `https://github.com/${repo}`,
+            ctaLabel: 'Open Repository →',
+            timestampIso: ev.created_at,
+            createdAt: ev.created_at
           });
         }
       }
     }
 
-    // Deduplicate against Supabase logs & within this batch, cap at 10 emails per run
     const seenBatch = new Set<string>();
     const fresh = candidates
       .filter(c => {
@@ -286,7 +362,7 @@ export default async function handler(req: any, res: any) {
     const todayKey = new Date().toISOString().slice(0, 10);
 
     for (const ev of fresh) {
-      const rendered = renderAlertEmail(ev, appUrl);
+      const rendered = renderClearGitHubEmail({ ...ev, appUrl });
       const sent = await sendViaGmailSmtp(recipientEmail, rendered.subject, rendered.html);
       await sbInsert('email_notification_logs', {
         id: `ghlog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,

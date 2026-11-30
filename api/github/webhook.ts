@@ -1,83 +1,7 @@
 import crypto from 'node:crypto';
 import { sbInsert, sbSelect } from '../_lib/supabaseAdmin.js';
 import { sendViaGmailSmtp } from '../_lib/gmailMailer.js';
-
-function escapeHtml(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function renderGitHubEventEmail(params: {
-  title: string;
-  message: string;
-  repoFullName: string;
-  senderLogin: string;
-  eventType: string;
-  priority: string;
-  htmlUrl: string;
-  appUrl: string;
-  extraLines?: string[];
-}): { subject: string; html: string } {
-  const badgeColor =
-    params.priority === 'urgent'
-      ? '#dc2626'
-      : params.priority === 'high'
-        ? '#2563eb'
-        : '#475569';
-  const badgeLabel =
-    params.priority === 'urgent'
-      ? 'URGENT'
-      : params.priority === 'high'
-        ? 'IMPORTANT'
-        : 'UPDATE';
-
-  const extraHtml =
-    params.extraLines && params.extraLines.length > 0
-      ? `<ul style="margin:14px 0 0;padding-left:18px;color:#334155;font-size:13px;line-height:1.6;">
-          ${params.extraLines.map(l => `<li>${escapeHtml(l)}</li>`).join('')}
-        </ul>`
-      : '';
-
-  const html = `
-  <div style="font-family:Inter,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;background:#f8fafc;padding:28px 16px;">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px 28px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${badgeColor};color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.04em;">
-          ${badgeLabel} · GITHUB
-        </span>
-        <span style="font-size:12px;color:#64748b;font-family:monospace;">
-          ${escapeHtml(params.repoFullName || 'Repository')}
-        </span>
-      </div>
-      <h2 style="margin:0 0 10px;font-size:18px;color:#0f172a;line-height:1.35;">
-        ${escapeHtml(params.title)}
-      </h2>
-      <p style="margin:0;font-size:14px;color:#334155;line-height:1.6;">
-        ${escapeHtml(params.message)}
-      </p>
-      ${extraHtml}
-      <div style="margin-top:20px;padding-top:16px;border-top:1px solid #f1f5f9;">
-        ${
-          params.htmlUrl
-            ? `<a href="${escapeHtml(params.htmlUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;margin-right:8px;">Open on GitHub →</a>`
-            : ''
-        }
-        <a href="${escapeHtml(params.appUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#f1f5f9;color:#0f172a;text-decoration:none;font-size:13px;font-weight:600;">Open StudyPlanner</a>
-      </div>
-      <p style="margin:18px 0 0;font-size:11px;color:#94a3b8;">
-        Triggered by @${escapeHtml(params.senderLogin)} · Event: ${escapeHtml(params.eventType)}
-      </p>
-    </div>
-  </div>`;
-
-  return {
-    subject: `[GitHub] ${params.title}`,
-    html
-  };
-}
+import { renderClearGitHubEmail } from '../_lib/githubEmailRenderer.js';
 
 export const config = {
   api: {
@@ -385,16 +309,29 @@ export default async function handler(req: any, res: any) {
     const appUrl =
       process.env.APP_BASE_URL ||
       (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'https://study-planner-brown-one.vercel.app');
-    const rendered = renderGitHubEventEmail({
+    const rendered = renderClearGitHubEmail({
+      actionHeadline: action ? `${ghEvent.replace(/_/g, ' ')} · ${action.replace(/_/g, ' ')}` : ghEvent.replace(/_/g, ' '),
       title,
-      message,
+      summary: message,
       repoFullName,
-      senderLogin,
-      eventType: action ? `${ghEvent}.${action}` : ghEvent,
+      branchOrRef: payload.pull_request?.head?.ref && payload.pull_request?.base?.ref
+        ? `${payload.pull_request.head.ref} → ${payload.pull_request.base.ref}`
+        : payload.ref
+          ? String(payload.ref).replace('refs/heads/', '')
+          : undefined,
+      prOrIssueRef: prNumber ? `PR #${prNumber}` : issueNumber ? `Issue #${issueNumber}` : undefined,
+      actorLogin: senderLogin,
       priority,
       htmlUrl,
       appUrl,
-      extraLines: extraEmailLines
+      bodyPreview: String(payload.comment?.body || payload.review?.body || payload.pull_request?.body || payload.issue?.body || '').trim() || undefined,
+      commits: Array.isArray(payload.commits)
+        ? payload.commits.slice(0, 8).map((c: any) => ({
+            sha: String(c.id || ''),
+            message: String(c.message || '').split('\n')[0],
+            author: c.author?.name || senderLogin
+          }))
+        : undefined
     });
     const mailRes = await sendViaGmailSmtp(recipientEmail, rendered.subject, rendered.html);
     emailSent = mailRes.ok;

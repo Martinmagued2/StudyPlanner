@@ -2,7 +2,8 @@ import { sbSelect } from '../_lib/supabaseAdmin.js';
 
 /**
  * Live RFC 5545 iCalendar (.ics) Subscription Feed for Google Calendar, Samsung Calendar & Apple Calendar
- * GET /api/calendar/ics?userId=<userId>
+ * GET /api/calendar/ics?userId=<userId>&tz=<IANA_Timezone>
+ * Uses explicit TZID + X-WR-TIMEZONE so Google/Samsung Calendar NEVER shifts times by UTC offset!
  */
 function escapeIcsText(input: string): string {
   return String(input || '')
@@ -24,17 +25,41 @@ function toIcsDateTime(dateStr: string, timeStr: string = '09:00'): string {
   return `${d}T${h}${m}00`;
 }
 
-function parseDayToRrule(day: any): string | null {
-  const map: Record<string, string> = {
-    '0': 'SU', sun: 'SU', sunday: 'SU',
-    '1': 'MO', mon: 'MO', monday: 'MO',
-    '2': 'TU', tue: 'TU', tuesday: 'TU',
-    '3': 'WE', wed: 'WE', wednesday: 'WE',
-    '4': 'TH', thu: 'TH', thursday: 'TH',
-    '5': 'FR', fri: 'FR', friday: 'FR',
-    '6': 'SA', sat: 'SA', saturday: 'SA'
+function parseDayInfo(day: any): { rrule: string; dayIndex: number } | null {
+  const map: Record<string, { rrule: string; dayIndex: number }> = {
+    '0': { rrule: 'SU', dayIndex: 0 }, sun: { rrule: 'SU', dayIndex: 0 }, sunday: { rrule: 'SU', dayIndex: 0 },
+    '1': { rrule: 'MO', dayIndex: 1 }, mon: { rrule: 'MO', dayIndex: 1 }, monday: { rrule: 'MO', dayIndex: 1 },
+    '2': { rrule: 'TU', dayIndex: 2 }, tue: { rrule: 'TU', dayIndex: 2 }, tuesday: { rrule: 'TU', dayIndex: 2 },
+    '3': { rrule: 'WE', dayIndex: 3 }, wed: { rrule: 'WE', dayIndex: 3 }, wednesday: { rrule: 'WE', dayIndex: 3 },
+    '4': { rrule: 'TH', dayIndex: 4 }, thu: { rrule: 'TH', dayIndex: 4 }, thursday: { rrule: 'TH', dayIndex: 4 },
+    '5': { rrule: 'FR', dayIndex: 5 }, fri: { rrule: 'FR', dayIndex: 5 }, friday: { rrule: 'FR', dayIndex: 5 },
+    '6': { rrule: 'SA', dayIndex: 6 }, sat: { rrule: 'SA', dayIndex: 6 }, saturday: { rrule: 'SA', dayIndex: 6 }
   };
   return map[String(day || '').trim().toLowerCase()] || null;
+}
+
+function nextDateForWeekday(targetDayIndex: number, baseDate: Date): string {
+  const d = new Date(baseDate.getTime());
+  const diff = (targetDayIndex - d.getDay() + 7) % 7;
+  d.setDate(d.getDate() + diff);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function getTodayKeyInTz(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find(p => p.type === 'year')?.value;
+    const m = parts.find(p => p.type === 'month')?.value;
+    const d = parts.find(p => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch { }
+  return new Date().toISOString().slice(0, 10);
 }
 
 export default async function handler(req: any, res: any) {
@@ -49,15 +74,20 @@ export default async function handler(req: any, res: any) {
 
   const uidEnc = encodeURIComponent(userId);
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  const todayKey = new Date().toISOString().slice(0, 10);
 
   try {
-    const [courses, exams, assignments, events] = await Promise.all([
+    const [courses, exams, assignments, events, prefs] = await Promise.all([
       sbSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
       sbSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
       sbSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => [])
+      sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
+      sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => [])
     ]);
+
+    const rawTz = String(req.query?.tz || prefs?.[0]?.timezone || 'Africa/Cairo').trim();
+    const tz = /^[A-Za-z_]+\/[A-Za-z0-9_+-]+$/.test(rawTz) ? rawTz : 'Africa/Cairo';
+    const todayKey = getTodayKeyInTz(tz);
+    const baseDate = new Date(`${todayKey}T12:00:00`);
 
     const lines: string[] = [
       'BEGIN:VCALENDAR',
@@ -66,6 +96,7 @@ export default async function handler(req: any, res: any) {
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
       'X-WR-CALNAME:StudyPlanner Schedule',
+      `X-WR-TIMEZONE:${tz}`,
       'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
       'X-PUBLISHED-TTL:PT1H'
     ];
@@ -80,8 +111,8 @@ export default async function handler(req: any, res: any) {
         'BEGIN:VEVENT',
         `UID:exam-${ex.id}@studyplanner`,
         `DTSTAMP:${dtStamp}`,
-        `DTSTART:${start}`,
-        `DTEND:${end}`,
+        `DTSTART;TZID=${tz}:${start}`,
+        `DTEND;TZID=${tz}:${end}`,
         `SUMMARY:${escapeIcsText(`Exam: ${ex.name || 'Exam'}`)}`,
         ...(ex.room ? [`LOCATION:${escapeIcsText(ex.room)}`] : []),
         ...(ex.description ? [`DESCRIPTION:${escapeIcsText(ex.description)}`] : []),
@@ -105,8 +136,9 @@ export default async function handler(req: any, res: any) {
       );
     }
 
-    // 3. Calendar Events
+    // 3. Calendar Events (skip items already imported from external Google/Samsung calendar to prevent loops)
     for (const ev of events) {
+      if (ev.provider === 'google' || ev.provider === 'samsung') continue;
       const startRaw = String(ev.start_time || ev.start || '');
       if (!startRaw) continue;
       const dateStr = startRaw.slice(0, 10);
@@ -117,8 +149,8 @@ export default async function handler(req: any, res: any) {
         'BEGIN:VEVENT',
         `UID:evt-${ev.id}@studyplanner`,
         `DTSTAMP:${dtStamp}`,
-        `DTSTART:${toIcsDateTime(dateStr, timeStr)}`,
-        `DTEND:${toIcsDateTime(endRaw ? endRaw.slice(0, 10) : dateStr, endTimeStr)}`,
+        `DTSTART;TZID=${tz}:${toIcsDateTime(dateStr, timeStr)}`,
+        `DTEND;TZID=${tz}:${toIcsDateTime(endRaw ? endRaw.slice(0, 10) : dateStr, endTimeStr)}`,
         `SUMMARY:${escapeIcsText(ev.title || 'Study Event')}`,
         ...(ev.location ? [`LOCATION:${escapeIcsText(ev.location)}`] : []),
         ...(ev.description ? [`DESCRIPTION:${escapeIcsText(ev.description)}`] : []),
@@ -126,22 +158,23 @@ export default async function handler(req: any, res: any) {
       );
     }
 
-    // 4. Weekly Recurring University Classes
+    // 4. Weekly Recurring University Classes (anchored to exact matching weekday + TZID!)
     for (const c of courses) {
       if (c.is_archived || c.archived) continue;
       const slots = Array.isArray(c.meeting_slots) ? c.meeting_slots : [];
       slots.forEach((slot: any, idx: number) => {
-        const byDay = parseDayToRrule(slot.day);
-        if (!byDay) return;
-        const start = toIcsDateTime(todayKey, slot.startTime || '09:00');
-        const end = toIcsDateTime(todayKey, slot.endTime || '10:00');
+        const dayInfo = parseDayInfo(slot.day);
+        if (!dayInfo) return;
+        const firstDayStr = nextDateForWeekday(dayInfo.dayIndex, baseDate);
+        const start = toIcsDateTime(firstDayStr, slot.startTime || '09:00');
+        const end = toIcsDateTime(firstDayStr, slot.endTime || '10:00');
         lines.push(
           'BEGIN:VEVENT',
           `UID:class-${c.id}-${idx}@studyplanner`,
           `DTSTAMP:${dtStamp}`,
-          `DTSTART:${start}`,
-          `DTEND:${end}`,
-          `RRULE:FREQ=WEEKLY;BYDAY=${byDay}`,
+          `DTSTART;TZID=${tz}:${start}`,
+          `DTEND;TZID=${tz}:${end}`,
+          `RRULE:FREQ=WEEKLY;BYDAY=${dayInfo.rrule}`,
           `SUMMARY:${escapeIcsText(`${c.code || 'Class'}: ${c.name || 'Lecture'}`)}`,
           ...(slot.location || c.location ? [`LOCATION:${escapeIcsText(slot.location || c.location)}`] : []),
           'END:VEVENT'

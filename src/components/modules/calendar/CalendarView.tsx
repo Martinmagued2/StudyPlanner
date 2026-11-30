@@ -28,9 +28,11 @@ import {
 } from '../../../services/timeBlockingService';
 import {
   downloadStudyPlannerIcs,
+  fetchExternalGoogleOrSamsungIcs,
   getGoogleCalendarAddByUrlPage,
   getGoogleCalendarSubscribeUrl,
-  getLiveCalendarFeedUrl
+  getLiveCalendarFeedUrl,
+  parseIcsTextToEvents
 } from '../../../services/calendarExportService';
 
 interface UnifiedCalendarItem {
@@ -73,6 +75,79 @@ export const CalendarView: React.FC = () => {
   const [isCalendarSyncModalOpen, setIsCalendarSyncModalOpen] = useState(false);
   const [copiedFeedUrl, setCopiedFeedUrl] = useState(false);
   const liveFeedUrl = getLiveCalendarFeedUrl(user?.id);
+
+  const [externalIcsUrl, setExternalIcsUrl] = useState(
+    () => localStorage.getItem('nook_google_ical_url') || ''
+  );
+  const [isImportingExternal, setIsImportingExternal] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const mergeImportedEvents = (imported: ReturnType<typeof parseIcsTextToEvents>, provider: 'google' | 'ics') => {
+    const existingKeys = new Set(events.map(e => `${e.title.toLowerCase().trim()}|${e.start.slice(0, 16)}`));
+    let added = 0;
+    for (const item of imported) {
+      const k = `${item.title.toLowerCase().trim()}|${item.start.slice(0, 16)}`;
+      if (existingKeys.has(k)) continue;
+      existingKeys.add(k);
+      addEvent({
+        title: item.title,
+        description: item.description,
+        location: item.location,
+        start: item.start,
+        end: item.end,
+        allDay: item.allDay,
+        type: 'event',
+        provider
+      });
+      added++;
+    }
+    return added;
+  };
+
+  const handleSyncFromGoogleIcsUrl = async () => {
+    if (!externalIcsUrl.trim()) return;
+    setIsImportingExternal(true);
+    setImportFeedback(null);
+    try {
+      localStorage.setItem('nook_google_ical_url', externalIcsUrl.trim());
+      const imported = await fetchExternalGoogleOrSamsungIcs(externalIcsUrl.trim());
+      const added = mergeImportedEvents(imported, 'google');
+      setImportFeedback({
+        ok: true,
+        text:
+          added > 0
+            ? `Synced! Added ${added} event(s) from Google / Samsung Calendar into StudyPlanner.`
+            : `Already up to date (${imported.length} external events checked, 0 new).`
+      });
+    } catch (err: any) {
+      setImportFeedback({ ok: false, text: err?.message || 'Failed to sync external calendar.' });
+    } finally {
+      setIsImportingExternal(false);
+    }
+  };
+
+  const handleUploadExternalIcsFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const imported = parseIcsTextToEvents(String(reader.result || ''));
+        const added = mergeImportedEvents(imported, 'ics');
+        setImportFeedback({
+          ok: true,
+          text:
+            added > 0
+              ? `Imported ${added} event(s) from ${file.name} into StudyPlanner!`
+              : `No new events to add from ${file.name} (${imported.length} checked).`
+        });
+      } catch (err: any) {
+        setImportFeedback({ ok: false, text: err?.message || 'Could not parse .ics file.' });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const [calendarMode, setCalendarMode] = useState<'month' | 'week' | 'agenda'>('month');
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -1255,10 +1330,10 @@ export const CalendarView: React.FC = () => {
             {/* Option 2: Direct 1-Tap .ics Download for Samsung Calendar */}
             <div className="space-y-2">
               <div className="font-semibold text-slate-800 dark:text-slate-200">
-                2. Instant 1-Tap File Import (Samsung Calendar / Apple Calendar / Outlook)
+                2. Instant 1-Tap Export (StudyPlanner → Samsung / Apple Calendar)
               </div>
               <p className="text-[11px] text-slate-500">
-                Download your schedule as a standard <code>.ics</code> file and tap it on your Samsung phone to import directly into Samsung Calendar right away.
+                Download your schedule as a standard <code>.ics</code> file (with your exact local timezone so times never shift) and tap it on your Samsung phone to import directly.
               </p>
               <button
                 type="button"
@@ -1267,6 +1342,57 @@ export const CalendarView: React.FC = () => {
               >
                 Download .ics Calendar File
               </button>
+            </div>
+
+            <div className="h-px bg-slate-200 dark:bg-slate-800" />
+
+            {/* Option 3: Two-Way Inbound Sync (Google / Samsung Calendar → StudyPlanner) */}
+            <div className="space-y-2.5">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                3. Import FROM Google / Samsung Calendar → StudyPlanner
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Paste your Google Calendar <strong>Secret address in iCal format</strong> (Google Calendar → Settings → your calendar → <em>Integrate calendar</em>) to bring all your Google/Samsung events into StudyPlanner:
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={externalIcsUrl}
+                  onChange={e => setExternalIcsUrl(e.target.value)}
+                  placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  disabled={isImportingExternal || !externalIcsUrl.trim()}
+                  onClick={handleSyncFromGoogleIcsUrl}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shrink-0 disabled:opacity-50"
+                >
+                  {isImportingExternal ? 'Syncing...' : 'Sync Now'}
+                </button>
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <label className="cursor-pointer px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                  Or upload a .ics file from Samsung/Google
+                  <input
+                    type="file"
+                    accept=".ics,text/calendar"
+                    onChange={handleUploadExternalIcsFile}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              {importFeedback && (
+                <div
+                  className={`p-2.5 rounded-lg text-[11px] font-medium ${
+                    importFeedback.ok
+                      ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                  }`}
+                >
+                  {importFeedback.text}
+                </div>
+              )}
             </div>
           </div>
         </div>
