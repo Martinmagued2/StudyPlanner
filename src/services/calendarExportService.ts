@@ -30,10 +30,11 @@ export function getUserIanaTimezone(): string {
   }
 }
 
-export function getLiveCalendarFeedUrl(userId?: string): string {
+export function getLiveCalendarFeedUrl(userId?: string, email?: string): string {
   if (typeof window === 'undefined' || !userId) return '';
   const tz = getUserIanaTimezone();
-  return `${window.location.origin}/api/calendar/ics?userId=${encodeURIComponent(userId)}&tz=${encodeURIComponent(tz)}`;
+  const emailPart = email ? `&email=${encodeURIComponent(email)}` : '';
+  return `${window.location.origin}/api/calendar/ics?userId=${encodeURIComponent(userId)}&tz=${encodeURIComponent(tz)}${emailPart}`;
 }
 
 export function getGoogleCalendarSubscribeUrl(feedUrl: string): string {

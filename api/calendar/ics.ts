@@ -1,4 +1,4 @@
-import { sbSelect } from '../_lib/supabaseAdmin.js';
+import { getSupabaseAdminConfig, sbSelect } from '../_lib/supabaseAdmin.js';
 
 /**
  * Live RFC 5545 iCalendar (.ics) Subscription Feed for Google Calendar, Samsung Calendar & Apple Calendar
@@ -106,29 +106,68 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
   }
 
-  const userId = String(req.query?.userId || '').trim();
-  if (!userId) {
+  let userId = String(req.query?.userId || '').trim();
+  const emailParam = String(req.query?.email || '').trim().toLowerCase();
+  if (!userId && !emailParam) {
     return res.status(400).send('Missing userId query parameter.');
   }
 
-  const uidEnc = encodeURIComponent(userId);
+  const sbCfg = getSupabaseAdminConfig();
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 
   try {
-    const [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = await Promise.all([
-      sbSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
-      sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => []),
-      sbSelect<any>('workspaces', `user_id=eq.${uidEnc}&select=data`).catch(() => [])
-    ]);
+    const fetchForUser = async (uid: string) => {
+      const uidEnc = encodeURIComponent(uid);
+      return Promise.all([
+        sbSelect<any>('courses', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
+        sbSelect<any>('exams', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
+        sbSelect<any>('assignments', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
+        sbSelect<any>('calendar_events', `user_id=eq.${uidEnc}&select=*`).catch(() => []),
+        sbSelect<any>('notification_preferences', `user_id=eq.${uidEnc}&select=timezone`).catch(() => []),
+        sbSelect<any>('workspaces', `user_id=eq.${uidEnc}&select=data`).catch(() => [])
+      ]);
+    };
+
+    let [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = userId
+      ? await fetchForUser(userId)
+      : [[], [], [], [], [], []];
+
+    // If userId returned 0 rows, try resolving canonical cloud profile ID via email
+    if (
+      coursesTbl.length === 0 &&
+      examsTbl.length === 0 &&
+      assignmentsTbl.length === 0 &&
+      eventsTbl.length === 0 &&
+      workspaces.length === 0 &&
+      emailParam
+    ) {
+      const profiles = await sbSelect<any>('profiles', `email=ilike.${encodeURIComponent(emailParam)}&select=id`).catch(() => []);
+      if (profiles?.[0]?.id && profiles[0].id !== userId) {
+        userId = String(profiles[0].id);
+        [coursesTbl, examsTbl, assignmentsTbl, eventsTbl, prefs, workspaces] = await fetchForUser(userId);
+      }
+    }
 
     const wsData = workspaces?.[0]?.data || {};
     const courses = coursesTbl.length > 0 ? coursesTbl : Array.isArray(wsData.courses) ? wsData.courses : [];
     const exams = examsTbl.length > 0 ? examsTbl : Array.isArray(wsData.exams) ? wsData.exams : [];
     const assignments = assignmentsTbl.length > 0 ? assignmentsTbl : Array.isArray(wsData.assignments) ? wsData.assignments : [];
     const events = eventsTbl.length > 0 ? eventsTbl : Array.isArray(wsData.events) ? wsData.events : [];
+
+    if (String(req.query?.debug || '') === '1') {
+      return res.status(200).json({
+        ok: true,
+        supabaseConfigured: Boolean(sbCfg),
+        resolvedUserId: userId,
+        counts: {
+          courses: courses.length,
+          exams: exams.length,
+          assignments: assignments.length,
+          events: events.length,
+          workspaces: workspaces.length
+        }
+      });
+    }
 
     const rawTz = String(req.query?.tz || prefs?.[0]?.timezone || 'Africa/Cairo').trim();
     const tz = /^[A-Za-z_]+\/[A-Za-z0-9_+-]+$/.test(rawTz) ? rawTz : 'Africa/Cairo';
