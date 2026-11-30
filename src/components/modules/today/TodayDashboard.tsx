@@ -4,6 +4,7 @@ import { MeetingSlot, AcademicMode } from '../../../types';
 import { getLiveScheduleStatus, toLocalDateKey, formatTime12h } from '../../../services/academicScheduleService';
 import { GitHubDashboardWidget } from './GitHubDashboardWidget';
 import { DailySanctuaryHeader } from './DailySanctuaryHeader';
+import { CalmAnalyticsStrip } from './CalmAnalyticsStrip';
 import {
   CheckSquare,
   FileCheck2,
@@ -47,6 +48,7 @@ export const TodayDashboard: React.FC = () => {
     assignments,
     flashcards,
     exams,
+    focusSessions,
     dailyPlan,
     regenerateDailyPlan,
     toggleDailyPlanBlock,
@@ -248,57 +250,69 @@ export const TodayDashboard: React.FC = () => {
   // Daily Review stats
   const completedTasksCount = tasks.filter(t => t.completed).length;
 
+  const userInitials = (user?.name || 'Student')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(w => w[0]?.toUpperCase())
+    .join('') || 'S';
+
+  const formattedDateLabel = targetDateObj.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric'
+  });
+
   return (
-    <div className="px-5 py-6 sm:px-8 sm:py-8 max-w-6xl mx-auto space-y-8">
+    <div className="px-5 py-7 sm:px-10 sm:py-9 max-w-6xl mx-auto space-y-8">
       {/* Daily Arabic Bible Verse & Calm Motivation Sanctuary */}
       <DailySanctuaryHeader date={targetDateObj} />
 
-      {/* Top Greeting & Quiet Action Row */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight">
-            {timeGreeting}, {user?.name || 'Student'}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-2xl">
-            {dynamicHeadline}
-          </p>
+      {/* Editorial Greeting with Personal Avatar (zero repeated nav buttons) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+        <div className="flex items-center gap-4">
+          {/* Personal Avatar */}
+          <button
+            type="button"
+            onClick={() => setActiveView('settings')}
+            className="relative w-12 h-12 rounded-full overflow-hidden shrink-0 ring-1 ring-slate-200 dark:ring-slate-700 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center font-semibold text-sm hover:opacity-90 transition-opacity"
+            title="Profile & Settings"
+          >
+            {user?.avatarUrl ? (
+              <img src={user.avatarUrl} alt={user.name || 'Avatar'} className="w-full h-full object-cover" />
+            ) : (
+              <span>{userInitials}</span>
+            )}
+          </button>
+
+          <div className="space-y-0.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-medium">
+              {formattedDateLabel}
+            </div>
+            <h1
+              className="text-2xl sm:text-3xl font-medium text-slate-900 dark:text-slate-100 tracking-tight"
+              style={{ fontFamily: "'Newsreader', Georgia, serif" }}
+            >
+              {timeGreeting}, {user?.name || 'Student'}.
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-2xl">
+              {dynamicHeadline}
+            </p>
+          </div>
         </div>
 
-        {/* Soft Pill Quick Actions */}
+        {/* Single calm primary Focus button + quiet mode switcher */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => startFocusTimer(25)}
-            className="px-3.5 py-2 text-xs font-medium rounded-full bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 hover:opacity-90 flex items-center gap-1.5 transition-opacity"
+            className="px-4 py-2 text-xs font-medium rounded-full bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 hover:opacity-90 flex items-center gap-1.5 transition-opacity"
           >
             <Play className="w-3.5 h-3.5" />
             <span>Start 25m Focus</span>
           </button>
           <button
-            onClick={() => setIsAiDrawerOpen(true)}
-            className="px-3.5 py-2 text-xs font-medium rounded-full bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700/80 flex items-center gap-1.5 transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>Ask AI</span>
-          </button>
-          <button
-            onClick={() => setIsVoiceAssistantOpen(true)}
-            className="px-3 py-2 text-xs font-medium rounded-full bg-indigo-50/90 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 flex items-center gap-1.5 transition-colors"
-            title="Talk to StudyPlanner Voice Assistant (Ctrl+Shift+V)"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Voice AI</span>
-          </button>
-          <button
-            onClick={() => setIsBriefingOpen(true)}
-            className="px-3 py-2 text-xs font-medium rounded-full bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 flex items-center gap-1.5 transition-colors"
-            title="Open Morning Academic Briefing"
-          >
-            <Sun className="w-3.5 h-3.5 text-amber-500" />
-            <span>Briefing</span>
-          </button>
-          <button
             onClick={() => setIsSyncModalOpen(true)}
-            className="p-2 text-xs rounded-full text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-2 text-xs rounded-full text-slate-400 hover:text-slate-800 dark:text-slate-500 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             title="Sync with Phone or Tablet"
           >
             <Smartphone className="w-4 h-4" />
@@ -306,61 +320,21 @@ export const TodayDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Minimal Flowing Overview Strip (replaces 4 boxy KPI squares + heavy mode card) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 py-4 border-y border-slate-200/70 dark:border-slate-800/70">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-          <button
-            type="button"
-            onClick={() => setActiveView('tasks')}
-            className="group text-left flex items-baseline gap-2.5"
-          >
-            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-              {openTasks.length}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">open tasks</span>
-          </button>
+      {/* Calm Visual Analytics: Task Completion Ring + Tabular Metrics + 7-Day Focus Rhythm */}
+      <CalmAnalyticsStrip
+        tasks={tasks}
+        focusSessions={focusSessions}
+        dueCourseworkCount={dueSoonAssignments.length}
+        dueFlashcardsCount={dueFlashcards.length}
+        upcomingExamsCount={upcomingExams.length}
+        onNavigate={view => setActiveView(view)}
+      />
 
-          <span className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-slate-800" />
-
-          <button
-            type="button"
-            onClick={() => setActiveView('assignments')}
-            className="group text-left flex items-baseline gap-2.5"
-          >
-            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-              {dueSoonAssignments.length}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">coursework</span>
-          </button>
-
-          <span className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-slate-800" />
-
-          <button
-            type="button"
-            onClick={() => setActiveView('studyhub')}
-            className="group text-left flex items-baseline gap-2.5"
-          >
-            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-              {dueFlashcards.length}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">flashcards due</span>
-          </button>
-
-          <span className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-slate-800" />
-
-          <button
-            type="button"
-            onClick={() => setActiveView('exams')}
-            className="group text-left flex items-baseline gap-2.5"
-          >
-            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-              {upcomingExams.length}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">upcoming exams</span>
-          </button>
-        </div>
-
-        {/* Quiet inline Academic Mode switcher */}
+      {/* Quiet Academic Mode Strip (minimal hairline pill bar) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 -mt-3">
+        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+          Academic mode: <strong className="font-medium text-slate-600 dark:text-slate-300 capitalize">{activeAcademicMode}</strong>
+        </span>
         <div className="flex items-center gap-1 flex-wrap">
           {([
             { id: 'auto', label: 'Auto' },
