@@ -2892,7 +2892,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
     let totalCredits = 0;
     const courseGrades: Record<string, { letter: string; percentage: number; points: number }> = {};
 
-    // 1. Current term courses with graded assessments
+    // 1. Current term courses — compute in-progress standing ONLY (never alters official CGPA until finalized at end of semester!)
     courses.forEach(course => {
       const items = gradeItems.filter(g => g.courseId === course.id && !g.isUngraded);
       if (items.length === 0) return;
@@ -2906,7 +2906,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
         items.forEach(i => {
           const w = i.weightPercent || 1;
           weightSum += w;
-          weightedScore += (i.earnedScore / i.maxScore) * w;
+          weightedScore += (i.earnedScore / Math.max(i.maxScore, 1)) * w;
         });
         coursePercentage = (weightedScore / Math.max(weightSum, 1)) * 100;
       } else {
@@ -2916,20 +2916,15 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
       }
 
       const { letter, points } = getExactGradeScale(coursePercentage);
-
       courseGrades[course.id] = { letter, percentage: Math.round(coursePercentage * 10) / 10, points };
-      totalWeightedPoints += points * course.creditHours;
-      totalCredits += course.creditHours;
     });
 
-    // 2. Previous term courses
+    // 2. Official CGPA is strictly computed from finalized / completed courses (previousTermCourses)
     previousTermCourses.forEach(pt => {
       let points = pt.gradePoints;
-      let letter = pt.gradeLetter || 'A';
       if (typeof pt.percentage === 'number' && points === undefined) {
         const scaled = getExactGradeScale(pt.percentage);
         points = scaled.points;
-        letter = scaled.letter;
       } else if (pt.gradeLetter && points === undefined) {
         points = getPointsForLetter(pt.gradeLetter);
       }
@@ -2938,7 +2933,7 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
       totalCredits += pt.creditHours;
     });
 
-    // If completely fresh with 0 completed credits, cumulative GPA is strictly 0.00
+    // Official CGPA reflects only completed/finalized semesters
     const gpa = totalCredits > 0 ? Math.round((totalWeightedPoints / totalCredits) * 100) / 100 : 0.0;
     return { gpa, totalCredits, courseGrades };
   }, [courses, gradeItems, previousTermCourses]);
@@ -2946,17 +2941,16 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
   const calculateTargetExamScore = useCallback((courseId: string, targetLetter: string) => {
     const items = gradeItems.filter(g => g.courseId === courseId);
     const graded = items.filter(g => !g.isUngraded);
-    const ungraded = items.filter(g => g.isUngraded);
 
     let currentScore = 0;
     let gradedWeight = 0;
     graded.forEach(i => {
-      const w = i.weightPercent || 10;
+      const w = i.weightPercent || 0;
       gradedWeight += w;
-      currentScore += (i.earnedScore / i.maxScore) * w;
+      currentScore += (i.earnedScore / Math.max(i.maxScore, 1)) * w;
     });
 
-    const remainingWeight = ungraded.reduce((acc, i) => acc + (i.weightPercent || 25), 0) || 25;
+    const remainingWeight = Math.max(0, Math.round((100 - gradedWeight) * 10) / 10);
     const targetThresholds: Record<string, number> = {
       'A+': 97.1,
       'A': 93,
@@ -2970,15 +2964,23 @@ Return ONLY a valid JSON array of 5 concise milestone strings (no markdown fence
       'D+': 64,
       'D': 60
     };
-    const targetTotal = targetThresholds[targetLetter] || 93;
+    const numericTarget = parseFloat(targetLetter);
+    const targetTotal = !Number.isNaN(numericTarget) && numericTarget > 0 && numericTarget <= 100
+      ? numericTarget
+      : targetThresholds[targetLetter] || 93;
 
-    const neededScore = Math.round(((targetTotal - currentScore) / remainingWeight) * 100);
+    const neededScore =
+      remainingWeight > 0
+        ? Math.round(((targetTotal - currentScore) / remainingWeight) * 1000) / 10
+        : currentScore >= targetTotal
+          ? 0
+          : 101;
 
     let status: 'guaranteed' | 'achievable' | 'impossible' = 'achievable';
     if (neededScore <= 0) status = 'guaranteed';
     else if (neededScore > 100) status = 'impossible';
 
-    const currentGrade = gradedWeight > 0 ? Math.round((currentScore / gradedWeight) * 100) : 90;
+    const currentGrade = gradedWeight > 0 ? Math.round((currentScore / gradedWeight) * 1000) / 10 : 0;
     return { neededScore, status, currentGrade };
   }, [gradeItems]);
 

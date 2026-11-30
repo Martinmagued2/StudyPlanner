@@ -295,7 +295,7 @@ export const TodayDashboard: React.FC = () => {
     return {
       ...ex,
       diffDays,
-      courseCode: course?.code || 'Exam',
+      courseCode: course?.name || course?.code || 'Exam',
       courseColor: course?.color || '#d97706'
     };
   });

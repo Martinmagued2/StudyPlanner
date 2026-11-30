@@ -401,7 +401,7 @@ export const ExamsView: React.FC = () => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {course && (
                         <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded border" style={{ borderColor: course.color, color: course.color }}>
-                          {course.code} • Weight: {exam.weightPercentage}%
+                          {course.name} • Weight: {exam.weightPercentage}%
                         </span>
                       )}
                       <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
@@ -776,7 +776,7 @@ export const ExamsView: React.FC = () => {
                     className="w-full px-3 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
                   >
                     {courses.map(c => (
-                      <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
+                      <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
                 </div>

@@ -67,6 +67,8 @@ export const GradesView: React.FC = () => {
   const [createdTasksMsg, setCreatedTasksMsg] = useState<string | null>(null);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.id || '');
   const [targetLetter, setTargetLetter] = useState<string>('A');
+  const [customTargetPct, setCustomTargetPct] = useState<string>('');
+  const [finalizeMsg, setFinalizeMsg] = useState<string | null>(null);
 
   // Keep selectedCourseId in sync if courses array changes or loads
   useEffect(() => {
@@ -96,7 +98,45 @@ export const GradesView: React.FC = () => {
   const { gpa, totalCredits, courseGrades } = calculateCumulativeGpa();
   const effectiveCourseId = selectedCourseId || courses[0]?.id || '';
   const currentCourse = courses.find(c => c.id === effectiveCourseId) || courses[0];
-  const targetCalculation = calculateTargetExamScore(effectiveCourseId, targetLetter);
+  const effectiveTargetInput = customTargetPct.trim() ? customTargetPct.trim() : targetLetter;
+  const targetCalculation = calculateTargetExamScore(effectiveCourseId, effectiveTargetInput);
+
+  const courseGradedItems = gradeItems.filter(g => g.courseId === effectiveCourseId && !g.isUngraded);
+  const gradedWeightPct = Math.round(courseGradedItems.reduce((acc, i) => acc + (i.weightPercent || 0), 0) * 10) / 10;
+  const remainingWeightPct = Math.max(0, Math.round((100 - gradedWeightPct) * 10) / 10);
+  const earnedWeightPoints = Math.round(
+    courseGradedItems.reduce((acc, i) => acc + (i.earnedScore / Math.max(i.maxScore, 1)) * (i.weightPercent || 0), 0) * 10
+  ) / 10;
+  const targetThresholdsMap: Record<string, number> = {
+    'A+': 97.1, A: 93, 'A-': 89, 'B+': 84, B: 80, 'B-': 76,
+    'C+': 73, C: 70, 'C-': 67, 'D+': 64, D: 60
+  };
+  const numericCustomTarget = parseFloat(customTargetPct);
+  const resolvedTargetPct =
+    customTargetPct.trim() && !Number.isNaN(numericCustomTarget) && numericCustomTarget > 0 && numericCustomTarget <= 100
+      ? numericCustomTarget
+      : targetThresholdsMap[targetLetter] || 93;
+  const resolvedTargetLabel = customTargetPct.trim() ? `${resolvedTargetPct}%` : `${targetLetter} (${resolvedTargetPct}%)`;
+  const neededRemainingPoints = Math.max(0, Math.round((resolvedTargetPct - earnedWeightPoints) * 10) / 10);
+  const maxPossiblePct = Math.min(100, Math.round((earnedWeightPoints + remainingWeightPct) * 10) / 10);
+
+  const handleFinalizeCourseToCgpa = () => {
+    if (!currentCourse) return;
+    const finalPct = courseGrades[currentCourse.id]?.percentage;
+    if (finalPct === undefined) return;
+    const match = getScaleMatch(finalPct);
+    addPreviousTermCourse({
+      termName: currentCourse.term || 'Completed Term',
+      courseCode: currentCourse.code,
+      courseName: currentCourse.name,
+      creditHours: currentCourse.creditHours || 3,
+      percentage: finalPct,
+      gradeLetter: match.letter,
+      gradePoints: match.points
+    });
+    setFinalizeMsg(`Finalized "${currentCourse.name}" (${finalPct}% · ${match.letter}) into your Official CGPA!`);
+    setTimeout(() => setFinalizeMsg(null), 4500);
+  };
 
   // Helper to map percentage to scale letter and points
   const getScaleMatch = (pct: number) => {
@@ -219,16 +259,18 @@ export const GradesView: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400 font-medium">Cumulative Weighted GPA</span>
+            <span className="text-xs text-slate-400 font-medium">Official Cumulative GPA (Completed Terms)</span>
             <GraduationCap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           </div>
           <div className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 font-mono">
             {gpa.toFixed(2)}
           </div>
-          <div className="text-[11px] text-slate-500 flex items-center gap-1">
+          <div className="text-[11px] text-slate-500 flex items-center gap-1 flex-wrap">
             <span>Scale: 4.0 Max</span>
             <span>•</span>
-            <span className="text-emerald-600 font-semibold">{totalCredits} total credits counted</span>
+            <span className="text-emerald-600 font-semibold">{totalCredits} completed credits</span>
+            <span>•</span>
+            <span>In-progress grades won&apos;t change CGPA until finalized</span>
           </div>
         </div>
 
@@ -328,7 +370,7 @@ export const GradesView: React.FC = () => {
             </div>
           ) : (
             <>
-              {/* Course Selector Pills */}
+              {/* Course Selector Pills (shown by Course Name) */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
                 {courses.map(c => {
                   const gradeInfo = courseGrades[c.id];
@@ -343,94 +385,151 @@ export const GradesView: React.FC = () => {
                           : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: c.color }} />
-                      <span>{c.code}</span>
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                      <span>{c.name}</span>
                       {gradeInfo ? (
                         <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/20 dark:bg-black/20 font-bold">
-                          {gradeInfo.letter} ({gradeInfo.percentage}%) • {gradeInfo.points} pts
+                          {gradeInfo.percentage}% ({gradeInfo.letter})
                         </span>
                       ) : (
-                        <span className="text-[10px] opacity-60">Pending</span>
+                        <span className="text-[10px] opacity-60">In progress</span>
                       )}
                     </button>
                   );
                 })}
               </div>
 
+              {finalizeMsg && (
+                <div className="px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  ✓ {finalizeMsg}
+                </div>
+              )}
+
               {/* Course Grade Overview & Target Exam Predictor */}
               {currentCourse && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Selected Course Metric */}
-                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-slate-400 font-medium">{currentCourse.code} — {currentCourse.name}</span>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                        {currentCourse.creditHours} Credits
-                      </span>
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{currentCourse.name}</div>
+                        <div className="text-[11px] text-slate-400">{currentCourse.creditHours} Credits • In-Progress Course</div>
+                      </div>
+                      {courseGrades[currentCourse.id] && (
+                        <button
+                          type="button"
+                          onClick={handleFinalizeCourseToCgpa}
+                          className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold shrink-0"
+                          title="Only click when the semester ends to add this final grade to your Official CGPA"
+                        >
+                          Finalize to CGPA
+                        </button>
+                      )}
                     </div>
 
                     {courseGrades[currentCourse.id] ? (
-                      <div className="space-y-1">
+                      <div className="space-y-2">
                         <div className="flex items-baseline gap-2">
                           <span className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 font-mono">
-                            {courseGrades[currentCourse.id].letter}
-                          </span>
-                          <span className="text-lg font-bold text-slate-600 dark:text-slate-400 font-mono">
                             {courseGrades[currentCourse.id].percentage}%
                           </span>
-                          <span className="text-xs text-blue-600 font-semibold font-mono">
-                            ({courseGrades[currentCourse.id].points} GPA Points)
+                          <span className="text-base font-bold text-slate-500 dark:text-slate-400 font-mono">
+                            ({courseGrades[currentCourse.id].letter})
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-400">
-                          Total assessment weight configured: {totalCourseWeight}%
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-slate-500">
+                            <span>Earned: <strong className="text-slate-800 dark:text-slate-200">{earnedWeightPoints} / {gradedWeightPct}%</strong> graded</span>
+                            <span>Left: <strong className="text-blue-600 dark:text-blue-400">{remainingWeightPct}%</strong></span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full bg-blue-600 rounded-full transition-all"
+                              style={{ width: `${Math.min(100, gradedWeightPct)}%` }}
+                            />
+                          </div>
                         </div>
                       </div>
                     ) : (
-                      <div className="py-2">
-                        <div className="text-sm font-semibold text-slate-700 dark:text-slate-300">No graded items yet</div>
-                        <div className="text-[11px] text-slate-400">Add assessment scores below to calculate your course grade.</div>
+                      <div className="py-2 space-y-1">
+                        <div className="text-sm font-semibold text-slate-700 dark:text-slate-300">No grades entered yet</div>
+                        <div className="text-[11px] text-slate-400">
+                          <strong>100%</strong> weight remaining. Add quiz, midterm, or lab grades below — your Official CGPA stays untouched until you finalize the semester.
+                        </div>
                       </div>
                     )}
                   </div>
 
                   {/* Target Grade Exam Predictor Card */}
                   <div className="md:col-span-2 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 space-y-3 text-xs">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
                         <Target className="w-4 h-4 text-blue-600" />
-                        <span>Target Grade Exam Score Predictor ({currentCourse.code})</span>
+                        <span>Grade Target Calculator — {currentCourse.name}</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-slate-500">Target:</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-slate-500">Target Grade:</span>
                         <select
                           value={targetLetter}
-                          onChange={e => setTargetLetter(e.target.value)}
+                          onChange={e => {
+                            setTargetLetter(e.target.value);
+                            setCustomTargetPct('');
+                          }}
                           className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
                         >
                           <option value="A+">A+ (&gt;97%)</option>
-                          <option value="A">A (93% - 97%)</option>
-                          <option value="A-">A- (89% - 93%)</option>
-                          <option value="B+">B+ (84% - 89%)</option>
-                          <option value="B">B (80% - 84%)</option>
-                          <option value="B-">B- (76% - 80%)</option>
+                          <option value="A">A (93%)</option>
+                          <option value="A-">A- (89%)</option>
+                          <option value="B+">B+ (84%)</option>
+                          <option value="B">B (80%)</option>
+                          <option value="B-">B- (76%)</option>
+                          <option value="C+">C+ (73%)</option>
+                          <option value="C">C (70%)</option>
+                          <option value="D">D (60%)</option>
                         </select>
+                        <span className="text-slate-400">or</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={customTargetPct}
+                          onChange={e => setCustomTargetPct(e.target.value)}
+                          placeholder="Custom %"
+                          className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-center"
+                        />
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-slate-500 text-[11px]">Required Score on remaining coursework/exams:</div>
-                        <div className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 font-mono mt-0.5">
-                          {targetCalculation.neededScore}%
-                        </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1.5">
+                        {remainingWeightPct <= 0 ? (
+                          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                            All <strong>100%</strong> of weight has been graded ({earnedWeightPoints}%). Click <strong>Finalize to CGPA</strong> when ready to record your final grade.
+                          </p>
+                        ) : targetCalculation.status === 'guaranteed' ? (
+                          <p className="text-xs sm:text-sm text-emerald-700 dark:text-emerald-300 font-medium">
+                            You have <strong>{remainingWeightPct}%</strong> weight remaining, and you have already secured <strong>{resolvedTargetLabel}</strong> with <strong>{earnedWeightPoints}%</strong> earned so far!
+                          </p>
+                        ) : targetCalculation.status === 'impossible' ? (
+                          <p className="text-xs sm:text-sm text-rose-700 dark:text-rose-300 font-medium">
+                            You have <strong>{remainingWeightPct}%</strong> weight remaining. Even scoring 100% on all upcoming exams &amp; quizzes gives a maximum of <strong>{maxPossiblePct}%</strong> — <strong>{resolvedTargetLabel}</strong> is out of reach.
+                          </p>
+                        ) : (
+                          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                            You have <strong className="text-blue-600 dark:text-blue-400">{remainingWeightPct}%</strong> weight remaining. To get <strong>{resolvedTargetLabel}</strong>, you need at least{' '}
+                            <strong className="text-slate-900 dark:text-white font-mono">{neededRemainingPoints} / {remainingWeightPct}</strong> points — an average of{' '}
+                            <strong className="text-blue-600 dark:text-blue-400 font-mono">{targetCalculation.neededScore}%</strong> across your next exams, quizzes, and coursework.
+                          </p>
+                        )}
                       </div>
-                      <span className={`px-2.5 py-1 rounded text-xs font-bold capitalize ${
+                      <span className={`px-2.5 py-1 rounded text-xs font-bold capitalize shrink-0 self-start sm:self-center ${
                         targetCalculation.status === 'guaranteed' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' :
                         targetCalculation.status === 'achievable' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' :
                         'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
                       }`}>
-                        Target {targetCalculation.status}
+                        {targetCalculation.status === 'achievable' && remainingWeightPct > 0
+                          ? `Need ≥ ${targetCalculation.neededScore}%`
+                          : `Target ${targetCalculation.status}`}
                       </span>
                     </div>
                   </div>
@@ -449,7 +548,7 @@ export const GradesView: React.FC = () => {
 
                 {courseItems.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-400">
-                    No assessments recorded for {currentCourse?.code}. Use the quick form below to add homework, quizzes, exams, or projects.
+                    No assessments recorded for {currentCourse?.name}. Use the quick form below to add homework, quizzes, exams, or projects.
                   </div>
                 ) : (
                   courseItems.map(item => {
@@ -494,7 +593,7 @@ export const GradesView: React.FC = () => {
                 >
                   {courses.map(c => (
                     <option key={c.id} value={c.id}>
-                      {c.code}
+                      {c.name}
                     </option>
                   ))}
                 </select>
@@ -673,9 +772,6 @@ export const GradesView: React.FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200">
-                        {cs.courseCode}
-                      </span>
                       <span className="text-xs font-bold text-slate-900 dark:text-white">{cs.courseName}</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">
